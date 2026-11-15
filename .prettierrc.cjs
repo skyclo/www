@@ -14,6 +14,6 @@ module.exports = {
     insertPragma: false,
     proseWrap: "preserve",
     endOfLine: "lf",
-    plugins: [require("prettier-plugin-tailwindcss")],
-    tailwindConfig: "./tailwind.config.js",
+    plugins: ["prettier-plugin-tailwindcss"],
+    tailwindStylesheet: "./app/globals.css",
 }
