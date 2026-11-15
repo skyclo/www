@@ -6,12 +6,16 @@
         "build": "next build",
         "start": "next start",
         "typecheck": "next typegen && tsc --noEmit",
-        "format": "prettier --write ."
+        "format": "prettier --write .",
+        "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+        "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+        "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
     },
     "engines": {
         "node": ">=26"
     },
     "dependencies": {
+        "@opennextjs/cloudflare": "^1.20.17",
         "next": "^16.4.6",
         "react": "^19.3.0",
         "react-dom": "^19.3.0"
@@ -24,6 +28,11 @@
         "prettier": "^3.10.1",
         "prettier-plugin-tailwindcss": "^0.8.1",
         "tailwindcss": "^4.3.3",
-        "typescript": "^5.9.3"
+        "typescript": "^5.9.3",
+        "wrangler": "^4.165.0"
+    },
+    "allowScripts": {
+        "esbuild@0.28.2": true,
+        "workerd@1.20261118.1": true
     }
 }
