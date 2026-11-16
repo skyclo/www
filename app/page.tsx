@@ -1,3 +1,5 @@
+import { About } from "@/components/plain/About"
+
 export default function Home() {
-    return <main>skyclo</main>
+    return <About />
 }

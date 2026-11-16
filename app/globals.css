@@ -44,6 +44,15 @@
     --font-wordmark: var(--font-archivo), sans-serif;
     --font-hyper: var(--font-atkinson), sans-serif;
     --font-plain: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+    /* small phones, below sm */
+    --breakpoint-xs: 30rem;
+    --breakpoint-2xs: 22rem;
+}
+
+html {
+    color-scheme: dark;
+    scrollbar-color: var(--color-md-mute) var(--color-md-bg);
 }
 
 body {
