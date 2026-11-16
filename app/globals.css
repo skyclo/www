@@ -368,3 +368,21 @@ a {
         scroll-behavior: auto !important;
     }
 }
+
+/* two identical fills, alternated so a restarted bar replays its animation */
+@keyframes mdfillA {
+    from {
+        width: 0;
+    }
+    to {
+        width: 100%;
+    }
+}
+@keyframes mdfillB {
+    from {
+        width: 0;
+    }
+    to {
+        width: 100%;
+    }
+}
