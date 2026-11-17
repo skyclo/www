@@ -30,10 +30,12 @@ const HEADING = {
 export function Heading({
     level,
     id,
+    className = "",
     children,
 }: {
     level: 1 | 2 | 3
     id?: string
+    className?: string
     children: React.ReactNode
 }) {
     const Tag = `h${level}` as const
@@ -41,7 +43,7 @@ export function Heading({
         <Tag
             id={id}
             tabIndex={level === 1 ? -1 : undefined}
-            className={`leading-[1.35] font-bold text-white ${HEADING[level]}`}>
+            className={`leading-[1.35] font-bold text-white ${HEADING[level]} ${className}`}>
             <span className={mute} aria-hidden="true">
                 {"#".repeat(level)}{" "}
             </span>

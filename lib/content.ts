@@ -3,16 +3,41 @@ import "server-only"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { site } from "@/content/site"
-import { lineKinds, parseFrontMatter, parseMd } from "./markdown"
-import type { InternalPost, PostInfo, Project, Site, TerminalData } from "./types"
+import { inline, lineKinds, parseFrontMatter, parseMd } from "./markdown"
+import type { Block, InternalPost, PostInfo, Project, Site, TerminalData } from "./types"
+
+export const SITE_URL = "https://skyclo.dev"
 
 const POSTS_DIR = join(process.cwd(), "content", "posts")
+
+const WORDS_PER_MIN = 200
+const segmenter = new Intl.Segmenter("en", { granularity: "word" })
+
+/** Visible text of a block: link URLs and Markdown symbols are already gone */
+function blockText(b: Block): string {
+    const plain = (t: string) =>
+        inline(t)
+            .map(k => k.t)
+            .join("")
+    if ("h" in b) return b.h
+    if ("p" in b) return plain(b.p)
+    if ("quote" in b) return plain(b.quote)
+    if ("list" in b) return b.list.map(plain).join(" ")
+    return b.code.join(" ")
+}
+
+/** Words as a reader sees them; punctuation and code symbols don't count */
+function countWords(blocks: Block[]): number {
+    let n = 0
+    for (const b of blocks) for (const s of segmenter.segment(blockText(b))) if (s.isWordLike) n++
+    return n
+}
 
 function readPost(slug: string): InternalPost {
     const src = readFileSync(join(POSTS_DIR, `${slug}.md`), "utf8")
     const { meta, body, lines } = parseFrontMatter(src)
     const title = meta.title || slug
-    const words = body.join(" ").split(/\s+/).filter(Boolean).length
+    const blocks = parseMd(body)
     return {
         slug,
         title,
@@ -21,10 +46,10 @@ function readPost(slug: string): InternalPost {
             .split(",")
             .map(t => t.trim())
             .filter(Boolean),
-        mins: Math.max(1, Math.round(words / 200)),
+        mins: Math.max(1, Math.round(countWords(blocks) / WORDS_PER_MIN)),
         lines,
         kinds: lineKinds(lines),
-        blocks: parseMd(body),
+        blocks,
         file: `${title}.md`,
         internal: true,
     }
@@ -58,6 +83,18 @@ export function getPosts(): PostInfo[] {
 
 export function getPost(slug: string): InternalPost | undefined {
     return getPosts().find((p): p is InternalPost => p.internal && p.slug === slug)
+}
+
+/** First paragraph as plain text, cut to 160 characters */
+export function postSummary(post: InternalPost): string {
+    const first = post.blocks.find(b => "p" in b)
+    const text =
+        first && "p" in first
+            ? inline(first.p)
+                  .map(t => t.t)
+                  .join("")
+            : ""
+    return text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text
 }
 
 export function serializeForTerminal(): TerminalData {
