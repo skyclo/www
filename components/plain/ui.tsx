@@ -9,7 +9,11 @@ export const link = `text-md-link underline underline-offset-[0.2em] hover:text-
 
 export const mute = "text-md-mute"
 
-export const btn = `inline-flex min-h-11 cursor-pointer items-center rounded-[3px] border border-[#444] px-[0.9rem] text-md-fg hover:border-md-link hover:text-white ${focusRing}`
+const btnBase = `inline-flex min-h-11 cursor-pointer items-center rounded-[3px] border px-[0.9rem] hover:border-md-link hover:text-white ${focusRing}`
+
+export const btn = `${btnBase} border-[#444] text-md-fg`
+
+export const btnDim = `${btnBase} border-md-line text-md-dim`
 
 /** Label/value rows; stacks on small phones */
 export function Facts({ rows }: { rows: [string, React.ReactNode][] }) {

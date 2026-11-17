@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { TerminalLink } from "@/components/view/TerminalLink"
 import { getSite } from "@/lib/content"
 import { focusRing, link, mute, Rule } from "./ui"
 
@@ -28,9 +29,7 @@ export function PlainHeader({ current }: { current?: PageId }) {
                     </span>
                     {handle}
                 </p>
-                <a className={link} href="#terminal">
-                    Terminal view
-                </a>
+                <TerminalLink className={link} />
             </div>
             <nav aria-label="Pages">
                 <div className="flex flex-wrap items-center gap-x-[1.25ch] max-sm:flex-nowrap max-sm:justify-between max-sm:gap-x-[0.5ch] max-sm:text-sm max-2xs:flex-wrap max-2xs:justify-start max-2xs:gap-x-[1.25ch]">

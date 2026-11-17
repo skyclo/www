@@ -5,7 +5,7 @@ import { mute } from "./ui"
 /** The plain view's page frame */
 export function PlainPage({ current, children }: { current?: PageId; children: React.ReactNode }) {
     return (
-        <div className="min-h-screen bg-md-bg font-plain text-base leading-[1.7] text-md-fg max-sm:text-[0.9375rem] max-sm:leading-[1.6]">
+        <div className="min-h-screen bg-md-bg font-plain text-base leading-[1.7] text-md-fg in-data-[view=crt]:hidden max-sm:text-[0.9375rem] max-sm:leading-[1.6]">
             <a
                 className="absolute -left-[9999px] focus:top-4 focus:left-4 focus:z-20 focus:bg-md-focus focus:px-[0.8rem] focus:py-2 focus:text-black"
                 href="#md-main">
