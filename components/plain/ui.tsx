@@ -15,8 +15,8 @@ export const btn = `inline-flex min-h-11 cursor-pointer items-center rounded-[3p
 export function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
     return (
         <dl className="mb-4 grid grid-cols-[max-content_1fr] gap-x-[2ch] gap-y-[0.2rem] max-xs:grid-cols-1 max-xs:gap-0">
-            {rows.map(([k, v]) => (
-                <Fragment key={k}>
+            {rows.map(([k, v], i) => (
+                <Fragment key={i}>
                     <dt className="text-md-dim">{k}</dt>
                     <dd className="max-xs:mb-2">{v}</dd>
                 </Fragment>
