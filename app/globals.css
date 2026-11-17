@@ -289,57 +289,6 @@ a {
 .kb:focus-visible .kl {
     background: #ffffff !important;
 }
-.sr-only {
-    position: absolute !important;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-}
-.crt-shell {
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
-    background: #000;
-}
-.crt-top {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    min-height: 2.5rem;
-    padding: 0 1rem;
-    background: #000;
-    border-bottom: 1px solid #1c1c1c;
-    font:
-        0.875rem/1.4 ui-monospace,
-        "SFMono-Regular",
-        Menlo,
-        Consolas,
-        monospace;
-    color: #8a8a8a;
-}
-.crt-top a {
-    color: #d0d0d0;
-    text-decoration: underline;
-    text-underline-offset: 0.2em;
-    display: inline-flex;
-    align-items: center;
-    min-height: 2.5rem;
-    padding: 0 0.25rem;
-}
-.crt-top a:hover {
-    color: #ffffff;
-}
-.crt-top a:focus-visible {
-    outline: 2px solid #ffff55;
-    outline-offset: 2px;
-}
 .touch .kb {
     padding: 0.45em 0;
 }
