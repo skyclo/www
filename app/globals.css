@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-    /* 16-color CGA palette used by the terminal */
+    /* 16 color CGA palette for the terminal */
     --color-cga-black: #000000;
     --color-cga-blue: #0000aa;
     --color-cga-green: #00aa00;
@@ -19,13 +19,13 @@
     --color-cga-yellow: #ffff55;
     --color-cga-white: #ffffff;
 
-    /* terminal extras */
+    /* Terminal extras */
     --color-term-rule: #1c1c1c;
     --color-term-screen: #0b0d0b;
     --color-term-shadow: #552a00;
     --color-term-beam: #aaffdd;
 
-    /* plain view */
+    /* Plain view */
     --color-md-bg: #0e0e0e;
     --color-md-fg: #d4d4d4;
     --color-md-mute: #5e5e5e;
@@ -45,7 +45,7 @@
     --font-hyper: var(--font-atkinson), sans-serif;
     --font-plain: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 
-    /* small phones, below sm */
+    /* Small phones, below sm */
     --breakpoint-xs: 30rem;
     --breakpoint-2xs: 22rem;
 }
@@ -65,40 +65,34 @@ a {
 }
 
 /* CRT terminal animations and helpers */
+/* Transform only so it stays on the compositor */
 @keyframes pon {
     0% {
         transform: scale(1, 0.004);
-        filter: brightness(6);
     }
     25% {
         transform: scale(1, 0.004);
-        filter: brightness(6);
     }
     50% {
         transform: scale(1, 1);
-        filter: brightness(2.2);
     }
     100% {
         transform: none;
-        filter: none;
     }
 }
+/* Copy of pon, swapping between the two restarts the animation */
 @keyframes pon2 {
     0% {
         transform: scale(1, 0.004);
-        filter: brightness(6);
     }
     25% {
         transform: scale(1, 0.004);
-        filter: brightness(6);
     }
     50% {
         transform: scale(1, 1);
-        filter: brightness(2.2);
     }
     100% {
         transform: none;
-        filter: none;
     }
 }
 @keyframes poff {
@@ -119,12 +113,34 @@ a {
         filter: brightness(8);
     }
 }
-@keyframes flk {
-    0% {
-        opacity: 0.988;
+@keyframes pflash {
+    0%,
+    25% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.4;
     }
     100% {
+        opacity: 0;
+    }
+}
+@keyframes glass-on {
+    0%,
+    25% {
+        opacity: 0;
+    }
+    60%,
+    100% {
         opacity: 1;
+    }
+}
+@keyframes flk {
+    0% {
+        opacity: 0.012;
+    }
+    100% {
+        opacity: 0;
     }
 }
 @keyframes roll {
@@ -144,23 +160,6 @@ a {
     100% {
         opacity: 0;
     }
-}
-@keyframes blkc {
-    0%,
-    49% {
-        background: #aaaaaa;
-        color: #000000;
-    }
-    50%,
-    100% {
-        background: transparent;
-        color: #ffffff;
-    }
-}
-.blkc {
-    animation: blkc 1s steps(1) infinite;
-    background: #aaaaaa;
-    color: #000000;
 }
 @keyframes nblkA {
     0%,
@@ -202,6 +201,12 @@ a {
 }
 .pon {
     animation: pon 1.1s ease-out both;
+}
+.glass-on {
+    animation: glass-on 1.1s ease-out both;
+}
+.pflash {
+    animation: pflash 1.1s ease-out both;
 }
 .pon2 {
     animation: pon2 1.1s ease-out both;
@@ -310,7 +315,9 @@ a {
     }
     .pon,
     .pon2,
-    .poff {
+    .poff,
+    .glass-on,
+    .pflash {
         animation-duration: 0.01s !important;
     }
     .pv {
@@ -318,7 +325,7 @@ a {
     }
 }
 
-/* two identical fills, alternated so a restarted bar replays its animation */
+/* Two identical fills, alternated so a restarted bar replays its animation */
 @keyframes mdfillA {
     from {
         width: 0;

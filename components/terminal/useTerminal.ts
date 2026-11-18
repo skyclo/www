@@ -1,0 +1,579 @@
+"use client"
+
+import {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+    type KeyboardEvent,
+    type MouseEvent,
+    type RefObject,
+    type TouchEvent,
+    type WheelEvent,
+} from "react"
+import { useView } from "@/components/view/ViewShell"
+import type { TerminalData } from "@/lib/types"
+import { gridPoint, hitTest } from "./fx/hit"
+import { layoutFKeys, MAIN_KEYS, NUM_KEYS, type KeyAction } from "./keys"
+import { buildPage } from "./pages/placeholder"
+import type { Action, Item, PageId, Row } from "./rows"
+
+export type Screen = {
+    cols: number
+    textH: number
+    fpx: number
+    coarse: boolean
+    reduced: boolean
+    // When the power-on started, null while the screen is still off
+    powerAt: number | null
+}
+
+export type TermRefs = {
+    root: RefObject<HTMLDivElement | null>
+    txt: RefObject<HTMLDivElement | null>
+    input: RefObject<HTMLInputElement | null>
+}
+
+type State = {
+    page: PageId
+    stack: PageId[]
+    // Index into the selectable rows and items
+    sel: number
+    // First visible row
+    scroll: number
+    input: string
+    caret: number
+    // Right aligned message on the prompt line
+    msg: string
+    msgErr: boolean
+    // When the page was drawn, rows reveal from here. Null on the first page since it waits for the power-on
+    wipe: number | null
+}
+
+type Cell = { r: number; c: number }
+
+// Where the mouse pointer is, in cells
+export type Pointer = { col: number; row: number; rowTop: number | null; cw: number; ch: number }
+
+export type RowView = {
+    row: Row
+    // Selectable index of the row itself, or -1
+    idx: number
+    itemIdx: number[]
+    selected: boolean
+    visible: boolean
+}
+
+// ms per row when a page draws
+const REVEAL_MS = 14
+// The first page waits for the power-on before it draws
+const POWER_ON_MS = 900
+
+export function useTerminal(
+    data: TerminalData,
+    initialPage: PageId,
+    screen: Screen,
+    refs: TermRefs
+) {
+    const { setMode } = useView()
+    const [st, setSt] = useState<State>(() => ({
+        page: initialPage,
+        stack: [],
+        sel: 0,
+        scroll: 0,
+        input: "",
+        caret: 0,
+        msg: "",
+        msgErr: false,
+        wipe: null,
+    }))
+    const set = useCallback((p: Partial<State>) => setSt(s => ({ ...s, ...p })), [])
+
+    // Tick `now` at 60fps while something is animating
+    const [now, setNow] = useState(() => Date.now())
+    const animT = useRef<number>(undefined)
+    const animate = useCallback((ms: number) => {
+        clearInterval(animT.current)
+        const end = Date.now() + ms
+        animT.current = window.setInterval(() => {
+            setNow(Date.now())
+            if (Date.now() > end) clearInterval(animT.current)
+        }, 16)
+    }, [])
+    useEffect(() => () => clearInterval(animT.current), [])
+
+    const [pointer, setPointer] = useState<Pointer | null>(null)
+    const [selA, setSelA] = useState<{ a: Cell; b: Cell; key: string } | null>(null)
+    const hoff = useRef(0)
+    const drag = useRef<(Cell & { x: number; y: number }) | null>(null)
+    const dragged = useRef(false)
+    const synth = useRef(false)
+    const wheelAcc = useRef(0)
+    const touch0 = useRef<{ x: number; y: number; t: number } | null>(null)
+    const swiped = useRef(0)
+    // Last cell the pointer was in so moving inside one cell doesn't do anything
+    const lastCell = useRef("")
+
+    const { cols, textH, fpx, coarse, reduced, powerAt } = screen
+    useEffect(() => {
+        if (powerAt !== null) animate(POWER_ON_MS + 700)
+    }, [powerAt, animate])
+    const page = buildPage(st.page, data)
+
+    const selectable: (Row | Item)[] = []
+    const selRowOf: number[] = []
+    const rowIdx: number[] = []
+    const itemIdx: number[][] = []
+    page.rows.forEach((r, i) => {
+        rowIdx[i] = -1
+        itemIdx[i] = []
+        if (r.items) {
+            r.items.forEach(it => {
+                itemIdx[i].push(selectable.length)
+                selectable.push(it)
+                selRowOf.push(i)
+            })
+        } else if (r.act) {
+            rowIdx[i] = selectable.length
+            selectable.push(r)
+            selRowOf.push(i)
+        }
+    })
+    const sel = Math.min(st.sel, Math.max(0, selectable.length - 1))
+
+    // The grid (rows above the prompt and the function key bar)
+    const gridRows = Math.max(6, Math.floor(textH / (fpx * 1.15) + 1e-6))
+    const visRows = Math.max(4, gridRows - 2 - (coarse ? 1 : 0))
+    const canScroll = page.rows.length > visRows
+    const maxScroll = canScroll ? page.rows.length - visRows : 0
+    const scroll = Math.min(Math.max(0, st.scroll), maxScroll)
+
+    const keepVisible = (ns: number) => {
+        const ri = selRowOf[ns]
+        if (ri === undefined) return scroll
+        let sc = scroll
+        if (ri < sc) sc = Math.max(0, ri - 1)
+        if (ri >= sc + visRows) sc = ri - visRows + 2
+        return Math.min(Math.max(0, sc), maxScroll)
+    }
+    // Moves the highlight, scrolls instead at either end of the list
+    const moveSel = (d: number) => {
+        const lastVis = scroll + visRows - 1
+        const ns = Math.max(0, Math.min(selectable.length - 1, sel + d))
+        const ri = selRowOf[ns]
+        const near =
+            selectable.length > 0 &&
+            ns !== sel &&
+            ri !== undefined &&
+            (d > 0 ? ri <= lastVis + 1 : ri >= scroll - 1)
+        if (near) set({ sel: ns, scroll: keepVisible(ns) })
+        else if (canScroll) set({ scroll: Math.min(Math.max(0, scroll + d), maxScroll) })
+    }
+    const scrollBy = (d: number) => set({ scroll: Math.min(Math.max(0, scroll + d), maxScroll) })
+
+    // Rows reveal top to bottom behind a scan beam when a page draws
+    const wipe = st.wipe ?? (powerAt === null ? Infinity : powerAt + POWER_ON_MS)
+    const el = now - wipe
+    const shown = reduced ? 999 : el < 0 ? 0 : Math.floor(el / REVEAL_MS)
+    const beam =
+        !reduced && el >= 0 && el < REVEAL_MS * Math.min(page.rows.length, visRows) + 60
+            ? Math.min(Math.min(page.rows.length, visRows), el / REVEAL_MS)
+            : null
+
+    const views: RowView[] = page.rows.map((row, i) => ({
+        row,
+        idx: rowIdx[i],
+        itemIdx: itemIdx[i],
+        selected: rowIdx[i] === sel && !row.items,
+        visible: i - scroll < shown,
+    }))
+    const visible = canScroll ? views.slice(scroll, scroll + visRows) : views
+
+    // The command line scrolls sideways like readline, < and > mark hidden text
+    const inp = st.input
+    const caret = Math.max(0, Math.min(inp.length, st.caret))
+    const field = Math.max(4, cols - page.path.length - 1)
+    const total = inp.length + 1
+    const capAt = (o: number) => {
+        let c = field - (o > 0 ? 1 : 0)
+        if (o + c < total) c -= 1
+        return Math.max(1, c)
+    }
+    let ho = inp ? hoff.current : 0
+    if (total <= field) ho = 0
+    else {
+        const M = Math.min(3, Math.floor(field / 4))
+        for (let it = 0; it < 4; it++) {
+            const cap = capAt(ho)
+            if (caret < ho + (ho > 0 ? M : 0)) ho = Math.max(0, caret - M)
+            else if (caret >= ho + cap - (ho + cap < total ? M : 0))
+                ho = caret - cap + 1 + (caret + 1 < total ? M : 0)
+            ho = Math.max(0, Math.min(ho, total - 1))
+            if (ho > 0 && total - ho < capAt(ho)) {
+                let o = ho
+                while (o > 0 && total - (o - 1) <= capAt(o - 1)) o--
+                ho = o
+            }
+        }
+    }
+    hoff.current = ho
+    const hcap = total <= field ? field : capAt(ho)
+    const hvis = (inp + " ").slice(ho, ho + hcap)
+    const hci = caret - ho
+    const prompt = {
+        path: page.path,
+        left: ho > 0 ? "<" : "",
+        right: ho + hcap < total ? ">" : "",
+        before: hvis.slice(0, hci),
+        at: hvis[hci] || " ",
+        after: hvis.slice(hci + 1),
+        msg: st.msg,
+        msgErr: st.msgErr,
+    }
+
+    const fkeys = layoutFKeys(MAIN_KEYS, cols)
+    const inProject = st.page.startsWith("p:")
+    const keyLit = (a: KeyAction) => a === st.page || (a === "projects" && inProject)
+
+    const focusInput = () => refs.input.current?.focus({ preventScroll: true })
+
+    const nav = (to: PageId) => {
+        if (to === st.page) return set({ sel: 0, msg: "" })
+        setSelA(null)
+        setSt(s => ({
+            ...s,
+            page: to,
+            stack: [...s.stack, s.page],
+            sel: 0,
+            scroll: 0,
+            wipe: Date.now(),
+            msg: "",
+            input: "",
+            caret: 0,
+        }))
+        animate(600)
+    }
+
+    const back = () => {
+        if (!st.stack.length) return set({ msg: "  Nothing before this page.", msgErr: true })
+        setSelA(null)
+        setSt(s => ({
+            ...s,
+            page: s.stack[s.stack.length - 1],
+            stack: s.stack.slice(0, -1),
+            sel: 0,
+            scroll: 0,
+            wipe: Date.now(),
+            msg: "",
+            input: "",
+            caret: 0,
+        }))
+        animate(600)
+    }
+
+    const activate = (x: { act?: Action } | undefined) => {
+        const a = x?.act
+        if (!a) return
+        if ("plain" in a) setMode("plain")
+        else if ("go" in a) nav(a.go)
+        else if ("back" in a) back()
+        else if ("status" in a) nav("e500")
+        else if ("deny" in a) set({ msg: "Access denied.  ", msgErr: true })
+        else if ("href" in a) set({ msg: "Opening link...  ", msgErr: false })
+    }
+
+    const runKey = (a: KeyAction) => {
+        if (a === "back") back()
+        else if (a === "plain") setMode("plain")
+        else if (a === "enter") enter()
+        else if (a === "quit")
+            return // log off arrives with its confirm dialog
+        else nav(a)
+    }
+
+    const command = (v: string) =>
+        set({ input: "", caret: 0, msg: `Unknown command: ${v}  `, msgErr: true })
+
+    const enter = () => {
+        const v = st.input.trim()
+        if (v) command(v)
+        else activate(selectable[sel])
+    }
+
+    // Text selection in screen cells like a real terminal
+    const selKey = `${st.page}:${st.wipe}:${scroll}`
+    const lineText = (v: RowView | undefined) => {
+        if (!v || v.row.bmp) return ""
+        if (v.row.items) return "  " + v.row.items.map(it => it.t).join("  ")
+        return v.row.segs.map(g => (g.gl ? (g.pre ?? "") + g.gl[0] + (g.post ?? "") : g.t)).join("")
+    }
+    const spans: { r: number; c0: number; c1: number; t: string }[] = []
+    if (selA && selA.key === selKey) {
+        let { a, b } = selA
+        if (b.r < a.r || (b.r === a.r && b.c < a.c)) [a, b] = [b, a]
+        for (let r = Math.max(0, a.r); r <= Math.min(visible.length - 1, b.r); r++) {
+            const txt = lineText(visible[r]).replace(/\s+$/, "")
+            const c0 = r === a.r ? a.c : 0
+            const c1 = Math.min(txt.length - 1, r === b.r ? b.c : txt.length - 1)
+            spans.push({ r, c0, c1, t: c1 >= c0 ? txt.slice(c0, c1 + 1) : "" })
+        }
+    }
+    const selText = spans.map(x => x.t).join("\n")
+    const selBoxes = spans.filter(x => x.c1 >= x.c0)
+
+    const copySel = () => {
+        if (!selText) return
+        navigator.clipboard?.writeText(selText).catch(() => {})
+        const n = selText.length
+        set({ msg: `Copied ${n} character${n === 1 ? "" : "s"}.  `, msgErr: false })
+        setTimeout(focusInput, 0)
+    }
+
+    const doHit = (e: { clientX: number; clientY: number }) => {
+        const root = refs.root.current
+        const txt = refs.txt.current
+        return root && txt ? hitTest(e.clientX, e.clientY, root, txt, { cols, textH }) : null
+    }
+    const cellAt = (e: MouseEvent) => {
+        const hit = doHit(e)
+        if (!hit || hit.col < 0 || hit.row < 0 || hit.row >= visible.length) return null
+        return { r: hit.row, c: Math.min(hit.col, cols - 1) }
+    }
+
+    const onInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const v = e.target.value
+        if (!st.input && NUM_KEYS[v]) {
+            set({ input: "" })
+            return runKey(NUM_KEYS[v])
+        }
+        set({ input: v, msg: "", caret: e.target.selectionEnd ?? v.length })
+    }
+
+    const onCaret = (e: React.SyntheticEvent<HTMLInputElement>) => {
+        const t = e.currentTarget
+        if (t.selectionStart == null) return
+        const c = t.selectionDirection === "backward" ? t.selectionStart : (t.selectionEnd ?? 0)
+        if (c !== st.caret) set({ caret: c })
+    }
+
+    const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+        const k = e.key
+        if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "c" && selText) {
+            e.preventDefault()
+            return copySel()
+        }
+        if (k === "Escape" && selText) {
+            e.preventDefault()
+            return setSelA(null)
+        }
+        // Readline keys (start, end, kill before, kill after)
+        if (e.ctrlKey && !e.altKey && !e.metaKey && /^[aeuk]$/i.test(k)) {
+            e.preventDefault()
+            const input = e.currentTarget
+            const v = st.input
+            const at = input.selectionStart ?? v.length
+            const lk = k.toLowerCase()
+            const nv = lk === "u" ? v.slice(at) : lk === "k" ? v.slice(0, at) : v
+            const nc = lk === "a" || lk === "u" ? 0 : lk === "e" ? v.length : at
+            set({ input: nv, caret: nc })
+            setTimeout(() => input.setSelectionRange(nc, nc), 0)
+            return
+        }
+        const handled = () => e.preventDefault()
+        if (k === "ArrowDown") return (handled(), moveSel(1))
+        if (k === "ArrowUp") return (handled(), moveSel(-1))
+        if (k === "PageDown") return (handled(), scrollBy(visRows - 2))
+        if (k === "PageUp") return (handled(), scrollBy(-(visRows - 2)))
+        if ((k === "Home" || k === "End") && !st.input) {
+            handled()
+            const top = k === "Home"
+            if (selectable.length)
+                set({ sel: top ? 0 : selectable.length - 1, scroll: top ? 0 : maxScroll })
+            else set({ scroll: top ? 0 : maxScroll })
+            return
+        }
+        if (k === "Escape") return (handled(), back())
+        if (k === "Enter") return (handled(), enter())
+    }
+
+    const onWheel = (e: WheelEvent) => {
+        wheelAcc.current += e.deltaY * (e.deltaMode === 1 ? 30 : 1)
+        if (Math.abs(wheelAcc.current) < 40) return
+        const d = wheelAcc.current > 0 ? 1 : -1
+        wheelAcc.current = 0
+        moveSel(d)
+    }
+
+    // Pointer entering the screen grabs keyboard focus so typing just works
+    const onEnter = () => {
+        if (!coarse && document.activeElement !== refs.input.current) focusInput()
+    }
+
+    // Clicks get un-warped and replayed on whatever is underneath
+    const onClick = (e: MouseEvent) => {
+        if (synth.current) return
+        if (dragged.current) {
+            dragged.current = false
+            return focusInput()
+        }
+        if (Date.now() - swiped.current < 400) return
+        const hit = doHit(e)
+        const onPrompt = hit?.el?.closest("[data-prompt]")
+        if (!coarse || onPrompt) focusInput()
+        const target = hit?.el?.closest<HTMLElement>("button, a")
+        if (!target) return
+        e.preventDefault()
+        synth.current = true
+        try {
+            target.click()
+        } finally {
+            synth.current = false
+        }
+        if (!coarse) focusInput()
+    }
+
+    const onDown = (e: MouseEvent) => {
+        if (e.button !== 0 || coarse) return
+        const cell = cellAt(e)
+        drag.current = null
+        dragged.current = false
+        if (!cell) return setSelA(null)
+        // Double click selects a word, triple click selects the line
+        if (e.detail >= 2) {
+            const txt = lineText(visible[cell.r]).replace(/\s+$/, "")
+            const word = (ch: string | undefined) => !!ch && /\S/.test(ch)
+            let a = 0
+            let b = txt.length - 1
+            if (e.detail === 2) {
+                if (!word(txt[cell.c])) return
+                a = b = cell.c
+                while (a > 0 && word(txt[a - 1])) a--
+                while (b < txt.length - 1 && word(txt[b + 1])) b++
+            }
+            if (b < a) return
+            e.preventDefault()
+            dragged.current = true
+            return setSelA({ a: { r: cell.r, c: a }, b: { r: cell.r, c: b }, key: selKey })
+        }
+        drag.current = { ...cell, x: e.clientX, y: e.clientY }
+        setSelA(null)
+    }
+
+    const onUp = () => {
+        drag.current = null
+    }
+
+    const onMove = (e: MouseEvent) => {
+        const d = drag.current
+        if (d && e.buttons & 1) {
+            const cell = cellAt(e)
+            const far = Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 10
+            if (
+                cell &&
+                (dragged.current || (far && (cell.r !== d.r || Math.abs(cell.c - d.c) >= 2)))
+            ) {
+                e.preventDefault()
+                dragged.current = true
+                setSelA(s =>
+                    s && s.key === selKey && s.b.r === cell.r && s.b.c === cell.c
+                        ? s
+                        : { a: { r: d.r, c: d.c }, b: cell, key: selKey }
+                )
+            }
+        } else if (d) drag.current = null
+
+        const root = refs.root.current
+        const txt = refs.txt.current
+        if (!root || !txt) return
+        const g = gridPoint(e.clientX, e.clientY, root, txt, { cols, textH })
+        const key = `${g.col}:${g.row}:${selKey}`
+        if (key === lastCell.current) return
+        lastCell.current = key
+
+        const hit = doHit(e)
+        if (!hit) return
+        const maxR = Math.max(1, Math.round(textH / hit.ch))
+        if (hit.col < 0 || hit.row < 0 || hit.col >= cols || hit.row >= maxR)
+            return setPointer(null)
+        // Only redraw when the pointer lands in a different cell
+        const next = { col: hit.col, row: hit.row, rowTop: hit.rowTop, cw: hit.cw, ch: hit.ch }
+        setPointer(p =>
+            p &&
+            p.col === next.col &&
+            p.row === next.row &&
+            p.rowTop === next.rowTop &&
+            p.cw === next.cw &&
+            p.ch === next.ch
+                ? p
+                : next
+        )
+        // Hovering a row selects it
+        const ri = hit.el?.closest("[data-ri]")
+        if (ri) {
+            const v = Number(ri.getAttribute("data-ri"))
+            if (v >= 0 && v !== sel) set({ sel: v })
+        }
+    }
+
+    const onLeave = () => {
+        lastCell.current = ""
+        setPointer(null)
+    }
+
+    const onTouchStart = (e: TouchEvent) => {
+        const t = e.touches[0]
+        if (t) touch0.current = { x: t.clientX, y: t.clientY, t: Date.now() }
+    }
+
+    // Swipe right goes back, vertical swipes scroll
+    const onTouchEnd = (e: TouchEvent) => {
+        const t = e.changedTouches[0]
+        const t0 = touch0.current
+        touch0.current = null
+        if (!t || !t0) return
+        const dx = t.clientX - t0.x
+        const dy = t.clientY - t0.y
+        if (dx > 70 && Math.abs(dy) < 50 && Date.now() - t0.t < 600) {
+            swiped.current = Date.now()
+            return back()
+        }
+        if (Math.abs(dy) > 40 && Math.abs(dx) < 60 && canScroll) {
+            swiped.current = Date.now()
+            scrollBy(Math.round(-dy / (fpx * 1.15)))
+        }
+    }
+
+    return {
+        page,
+        rows: visible,
+        sel,
+        canScroll,
+        scrollbar: canScroll
+            ? { top: (scroll / page.rows.length) * 100, height: (visRows / page.rows.length) * 100 }
+            : null,
+        beam,
+        // False while the first page waits for the power-on, the prompt and keys stay dark
+        lit: reduced || el >= 0,
+        prompt,
+        input: st.input,
+        fkeys,
+        keyLit,
+        pointer,
+        selBoxes,
+        activate,
+        runKey,
+        focusInput,
+        handlers: { onInput, onCaret, onKey },
+        screenHandlers: {
+            onMouseEnter: onEnter,
+            onClick,
+            onMouseDown: onDown,
+            onMouseUp: onUp,
+            onMouseMove: onMove,
+            onMouseLeave: onLeave,
+            onWheel,
+            onTouchStart,
+            onTouchEnd,
+        },
+    }
+}

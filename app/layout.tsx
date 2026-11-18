@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { Archivo_Black, Atkinson_Hyperlegible, VT323 } from "next/font/google"
 import { ViewShell } from "@/components/view/ViewShell"
+import { serializeForTerminal } from "@/lib/content"
 import { PREPAINT } from "@/lib/view-mode"
 import "./globals.css"
 
@@ -29,7 +30,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
     return (
-        // data-view is set by the pre-paint script before React loads
+        // The pre-paint script sets data-view before React loads
         <html
             lang="en"
             className={`${vt323.variable} ${archivo.variable} ${atkinson.variable}`}
@@ -38,7 +39,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 <script dangerouslySetInnerHTML={{ __html: PREPAINT }} />
             </head>
             <body className="bg-cga-black">
-                <ViewShell>{children}</ViewShell>
+                <ViewShell data={serializeForTerminal()}>{children}</ViewShell>
             </body>
         </html>
     )

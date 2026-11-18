@@ -11,6 +11,7 @@ import {
     useSyncExternalStore,
 } from "react"
 import { DeskNotice } from "@/components/plain/DeskNotice"
+import type { TerminalData } from "@/lib/types"
 import { isMobile, VIEW_KEY, type ViewMode } from "@/lib/view-mode"
 
 const Terminal = dynamic(() => import("@/components/terminal/Terminal").then(m => m.Terminal), {
@@ -41,7 +42,7 @@ export function useView(): View {
     return v
 }
 
-export function ViewShell({ children }: { children: React.ReactNode }) {
+export function ViewShell({ data, children }: { data: TerminalData; children: React.ReactNode }) {
     const mode = useSyncExternalStore(subscribe, readMode, () => "plain" as const)
     const [notice, setNotice] = useState(false)
     const returnTo = useRef<HTMLElement | null>(null)
@@ -72,7 +73,7 @@ export function ViewShell({ children }: { children: React.ReactNode }) {
     return (
         <ViewContext value={value}>
             {children}
-            {mode === "crt" && <Terminal />}
+            {mode === "crt" && <Terminal data={data} />}
             {notice && (
                 <DeskNotice
                     onStay={() => {
