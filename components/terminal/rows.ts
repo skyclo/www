@@ -93,8 +93,17 @@ export type Page = {
     rows: Row[]
     // Blue screen style page with no prompt
     bsod?: boolean
-    logo?: string[]
-    logoColor?: string
+}
+
+// What page builders get besides the site data
+export type Ctx = {
+    cols: number
+    // Seconds since the terminal opened
+    up: number
+    // Fake server load, 0 to 100
+    load: number
+    // Glitch alternates that stay the same until the page draws again
+    gv: (key: string, n: number) => string[]
 }
 
 export const S = (t: string, c?: string, b?: string): Seg => ({ t, c, b })
@@ -114,6 +123,11 @@ export const btns = (...its: [string, string, Action][]): Row => ({
 })
 
 export const pad = (s: string, n: number) => (s + " ".repeat(n)).slice(0, n)
+
+// Tree branch for the i-th of n children
+export const tree = (i: number, n: number) => (i === n - 1 ? "└─ " : "├─ ")
+
+export const urlName = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "") + ".url"
 
 const GLYPHS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789_-~"
 

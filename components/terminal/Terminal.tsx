@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useView } from "@/components/view/ViewShell"
+import { pathToPage } from "@/lib/routes"
 import { useReducedMotion } from "@/lib/use-reduced-motion"
 import type { TerminalData } from "@/lib/types"
 import { bulgeScale, makeBulgeMap } from "./fx/bulge"
@@ -206,9 +207,10 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
 
     const fpx = layout?.fpx ?? 27
     const textH = layout?.textH ?? 840
+    const [initialPage] = useState(() => pathToPage(location.pathname, location.search))
     const t = useTerminal(
         data,
-        "home",
+        initialPage,
         { cols: cell.cols, textH, fpx, coarse, reduced, powerAt },
         { root: rootRef, txt: txtRef, input: inputRef }
     )

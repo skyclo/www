@@ -11,16 +11,18 @@ import {
     type TouchEvent,
     type WheelEvent,
 } from "react"
+import { useRouter } from "next/navigation"
 import { useView } from "@/components/view/ViewShell"
 import type { TerminalData } from "@/lib/types"
+import { pageToPath, pathToPage } from "@/lib/routes"
 import { SEEN_KEY } from "@/lib/view-mode"
 import { playChime, unlockChime } from "./fx/chime"
 import { gridPoint, hitTest } from "./fx/hit"
 import { makeWordmark, type Wordmark } from "./fx/wordmark"
 import { layoutFKeys, MAIN_KEYS, NUM_KEYS, type KeyAction } from "./keys"
 import { BOOT_MS, bootRows, POST_MS, SPLASH_MS, WAIT_MS } from "./pages/boot"
-import { buildPage } from "./pages/placeholder"
-import type { Action, Item, Page, PageId, Row } from "./rows"
+import { buildPage } from "./pages"
+import { glitch, type Action, type Ctx, type Item, type Page, type PageId, type Row } from "./rows"
 
 export type Screen = {
     cols: number
@@ -38,9 +40,12 @@ export type TermRefs = {
     input: RefObject<HTMLInputElement | null>
 }
 
+// pushed is whether leaving this page added a browser history entry
+type Visit = { id: PageId; pushed: boolean }
+
 type State = {
     page: PageId
-    stack: PageId[]
+    stack: Visit[]
     // Index into the selectable rows and items
     sel: number
     // First visible row
@@ -96,6 +101,7 @@ export function useTerminal(
     refs: TermRefs
 ) {
     const { setMode } = useView()
+    const router = useRouter()
     const { cols, textH, fpx, coarse, reduced, powerAt } = screen
     const [st, setSt] = useState<State>(() => ({
         page: initialPage,
@@ -158,6 +164,37 @@ export function useTerminal(
         }
     }, [data.site.handle])
 
+    // Uptime and the server load meter on the home page tick once a second
+    const [t0] = useState(() => Date.now())
+    const meter = useRef({ base: 30, spike: 0, load: 30 })
+    useEffect(() => {
+        const m = meter.current
+        m.base = 26 + Math.random() * 10
+        m.load = m.base
+        const id = window.setInterval(() => {
+            m.base = Math.max(14, Math.min(48, m.base + (Math.random() - 0.5) * 3))
+            if (Math.random() < 0.07) m.spike = 18 + Math.random() * 30
+            m.spike *= 0.72
+            m.load = Math.max(3, Math.min(97, m.base + m.spike + (Math.random() - 0.5) * 9))
+            setNow(Date.now())
+        }, 1000)
+        return () => clearInterval(id)
+    }, [])
+
+    // Glitched names keep the same alternates until the page draws again
+    const glc = useRef(new Map<string, string[]>())
+    const gv = (key: string, n: number) => {
+        const k = `${st.wipe}:${key}`
+        let v = glc.current.get(k)
+        if (!v) {
+            if (glc.current.size > 200) glc.current.clear()
+            v = Array.from({ length: 10 }, () => glitch(n))
+            glc.current.set(k, v)
+        }
+        return v
+    }
+    const ctx: Ctx = { cols, up: Math.floor((now - t0) / 1000), load: meter.current.load, gv }
+
     const gridRows = Math.max(6, Math.floor(textH / (fpx * 1.15) + 1e-6))
     const bootStart = powerAt === null ? null : powerAt + POWER_ON_MS
     // When it started booting from disk, after POST and any wait for a key
@@ -183,7 +220,7 @@ export function useTerminal(
                   waiting ? real - POST_MS : null
               ),
           }
-        : buildPage(st.page, data)
+        : buildPage(st.page, data, ctx)
 
     const bootDisk = (at: number) => {
         setDisk(at)
@@ -207,7 +244,7 @@ export function useTerminal(
     }, [booting, bootStart, bootEl])
 
     const skipBoot = () => {
-        set({ boot: false, wipe: Date.now(), sel: 0, scroll: 0, page: initialPage, stack: [] })
+        set({ boot: false, wipe: Date.now(), sel: 0, scroll: 0 })
         animate(800)
     }
 
@@ -355,37 +392,53 @@ export function useTerminal(
 
     const focusInput = () => refs.input.current?.focus({ preventScroll: true })
 
+    const show = (s: State, page: PageId, stack: Visit[]): State => ({
+        ...s,
+        page,
+        stack,
+        sel: 0,
+        scroll: 0,
+        wipe: Date.now(),
+        msg: "",
+        input: "",
+        caret: 0,
+    })
+
+    // Browser Back and Forward move the terminal too
+    useEffect(() => {
+        const onPop = () => {
+            const id = pathToPage(location.pathname, location.search)
+            setSelA(null)
+            setSt(s => {
+                if (s.page === id) return s
+                const top = s.stack[s.stack.length - 1]
+                if (top?.pushed && top.id === id) return show(s, id, s.stack.slice(0, -1))
+                return show(s, id, [...s.stack, { id: s.page, pushed: true }])
+            })
+            animate(600)
+        }
+        window.addEventListener("popstate", onPop)
+        return () => window.removeEventListener("popstate", onPop)
+    }, [animate])
+
     const nav = (to: PageId) => {
         if (to === st.page) return set({ sel: 0, msg: "" })
+        // router.push so the hidden plain view follows along for when they switch back
+        const path = pageToPath(to)
+        const pushed = path !== null && path !== location.pathname
+        if (pushed) router.push(path, { scroll: false })
         setSelA(null)
-        setSt(s => ({
-            ...s,
-            page: to,
-            stack: [...s.stack, s.page],
-            sel: 0,
-            scroll: 0,
-            wipe: Date.now(),
-            msg: "",
-            input: "",
-            caret: 0,
-        }))
+        setSt(s => show(s, to, [...s.stack, { id: s.page, pushed }]))
         animate(600)
     }
 
     const back = () => {
-        if (!st.stack.length) return set({ msg: "  Nothing before this page.", msgErr: true })
+        const top = st.stack[st.stack.length - 1]
+        if (!top) return set({ msg: "  Nothing before this page.", msgErr: true })
+        // The popstate listener does the rest
+        if (top.pushed) return history.back()
         setSelA(null)
-        setSt(s => ({
-            ...s,
-            page: s.stack[s.stack.length - 1],
-            stack: s.stack.slice(0, -1),
-            sel: 0,
-            scroll: 0,
-            wipe: Date.now(),
-            msg: "",
-            input: "",
-            caret: 0,
-        }))
+        setSt(s => show(s, top.id, s.stack.slice(0, -1)))
         animate(600)
     }
 
