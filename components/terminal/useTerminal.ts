@@ -13,15 +13,24 @@ import {
 } from "react"
 import { useRouter } from "next/navigation"
 import { useView } from "@/components/view/ViewShell"
-import type { TerminalData } from "@/lib/types"
+import type { InternalPost, TerminalData } from "@/lib/types"
 import { pageToPath, pathToPage } from "@/lib/routes"
 import { SEEN_KEY } from "@/lib/view-mode"
 import { playChime, unlockChime } from "./fx/chime"
 import { gridPoint, hitTest } from "./fx/hit"
 import { makeWordmark, type Wordmark } from "./fx/wordmark"
-import { layoutFKeys, MAIN_KEYS, NUM_KEYS, type KeyAction } from "./keys"
+import {
+    layoutFKeys,
+    MAIN_KEYS,
+    MEGA_KEYS,
+    MHELP_KEYS,
+    NUM_KEYS,
+    type KeyAction,
+    type MegaAction,
+} from "./keys"
 import { BOOT_MS, bootRows, POST_MS, SPLASH_MS, WAIT_MS } from "./pages/boot"
 import { buildPage } from "./pages"
+import { megaRows, megaView, type Mega } from "./pages/mega"
 import { glitch, type Action, type Ctx, type Item, type Page, type PageId, type Row } from "./rows"
 
 export type Screen = {
@@ -59,6 +68,34 @@ type State = {
     wipe: number | null
     // Plays the boot after the power-on, cleared when it gets skipped
     boot: boolean
+    // mega cursor, and the column up and down try to keep
+    cl: number
+    cc: number
+    want: number | null
+    // mega status line message and when it was set
+    note: string
+    noteAt: number
+}
+
+const MEGA_ACTS: string[] = ["nexit", "npgup", "npgdn", "nhome", "nend"]
+const isMegaAct = (a: KeyAction): a is MegaAction => MEGA_ACTS.includes(a)
+const MEGA_MAP: Record<string, MegaAction | "up" | "down" | "left" | "right"> = {
+    ArrowUp: "up",
+    ArrowDown: "down",
+    ArrowLeft: "left",
+    ArrowRight: "right",
+    Home: "nhome",
+    End: "nend",
+    PageUp: "npgup",
+    PageDown: "npgdn",
+    Escape: "nexit",
+}
+const MEGA_CTRL: Record<string, MegaAction> = {
+    x: "nexit",
+    y: "npgup",
+    v: "npgdn",
+    a: "nhome",
+    e: "nend",
 }
 
 type Cell = { r: number; c: number }
@@ -114,6 +151,11 @@ export function useTerminal(
         msgErr: false,
         wipe: null,
         boot: needBoot(reduced),
+        cl: 0,
+        cc: 0,
+        want: null,
+        note: "",
+        noteAt: 0,
     }))
     const set = useCallback((p: Partial<State>) => setSt(s => ({ ...s, ...p })), [])
 
@@ -208,7 +250,7 @@ export function useTerminal(
     const bootEl = real < POST_MS ? real : disk === null ? POST_MS : POST_MS + now - disk
     const booting = st.boot && bootEl < BOOT_MS
     const waiting = booting && real >= POST_MS && disk === null
-    const page: Page = booting
+    let page: Page = booting
         ? {
               path: "",
               title: "",
@@ -221,6 +263,17 @@ export function useTerminal(
               ),
           }
         : buildPage(st.page, data, ctx)
+
+    const slug = !booting && st.page.startsWith("post:") ? st.page.slice(5) : null
+    const post = data.posts.find((p): p is InternalPost => p.internal && p.slug === slug)
+    let mega: Mega | null = null
+    if (post) {
+        // Everything but the header, the status line and the key bar
+        const textRows = Math.max(3, gridRows - 3 - (coarse ? 1 : 0))
+        mega = megaView(post, { cl: st.cl, cc: st.cc, top: st.scroll }, textRows)
+        const hov = pointer?.row === 1 + mega.cl - mega.top && pointer.col === mega.gw + 1 + mega.cc
+        page = { ...page, rows: megaRows(post, mega, cols, hov) }
+    }
 
     const bootDisk = (at: number) => {
         setDisk(at)
@@ -291,7 +344,7 @@ export function useTerminal(
 
     // Rows above the prompt and the function key bar, which are hidden while booting
     const visRows = Math.max(4, gridRows - (booting ? 0 : 2) - (coarse ? 1 : 0))
-    const canScroll = !booting && page.rows.length > visRows
+    const canScroll = !booting && !mega && page.rows.length > visRows
     const maxScroll = canScroll ? page.rows.length - visRows : 0
     const scroll = Math.min(Math.max(0, st.scroll), maxScroll)
 
@@ -386,7 +439,7 @@ export function useTerminal(
         msgErr: st.msgErr,
     }
 
-    const fkeys = layoutFKeys(MAIN_KEYS, cols)
+    const fkeys = layoutFKeys(mega ? MEGA_KEYS : st.page === "mhelp" ? MHELP_KEYS : MAIN_KEYS, cols)
     const inProject = st.page.startsWith("p:")
     const keyLit = (a: KeyAction) => a === st.page || (a === "projects" && inProject)
 
@@ -402,6 +455,10 @@ export function useTerminal(
         msg: "",
         input: "",
         caret: 0,
+        cl: 0,
+        cc: 0,
+        want: null,
+        note: "",
     })
 
     // Browser Back and Forward move the terminal too
@@ -442,6 +499,56 @@ export function useTerminal(
         animate(600)
     }
 
+    const want = st.want ?? mega?.cc ?? 0
+    const megaSet = (m: Mega, cl: number, cc: number, w?: number) => {
+        let t = m.top
+        if (cl < t) t = cl
+        if (cl >= t + m.textRows) t = cl - m.textRows + 1
+        set({ cl, cc, want: w ?? cc, scroll: Math.max(0, Math.min(m.maxTop, t)) })
+    }
+    const megaAct = (a: MegaAction | "up" | "down" | "left" | "right") => {
+        const m = mega
+        if (!m) return
+        const n = m.lines.length
+        const len = (k: number) => m.lines[k].length
+        const { cl, cc, top, textRows } = m
+        if (a === "up") {
+            const k = Math.max(0, cl - 1)
+            megaSet(m, k, Math.min(want, len(k)), want)
+        } else if (a === "down") {
+            if (cl < n - 1) megaSet(m, cl + 1, Math.min(want, len(cl + 1)), want)
+            else set({ scroll: m.maxTop })
+        } else if (a === "left") {
+            if (cc > 0) megaSet(m, cl, cc - 1)
+            else if (cl > 0) megaSet(m, cl - 1, len(cl - 1))
+        } else if (a === "right") {
+            if (cc < len(cl)) megaSet(m, cl, cc + 1)
+            else if (cl < n - 1) megaSet(m, cl + 1, 0)
+        } else if (a === "nhome") megaSet(m, cl, 0)
+        else if (a === "nend") megaSet(m, cl, len(cl))
+        else if (a === "npgup") {
+            const k = Math.max(0, cl - textRows)
+            set({ scroll: Math.max(0, top - textRows), cl: k, cc: Math.min(want, len(k)) })
+        } else if (a === "npgdn") {
+            const k = Math.min(n - 1, cl + textRows)
+            set({ scroll: Math.min(m.maxTop, top + textRows), cl: k, cc: Math.min(want, len(k)) })
+        }
+        // Opened straight from a link there's nothing to go back to, so it goes to the post list
+        else if (st.stack.length) back()
+        else nav("blog")
+    }
+    // Scrolls 3 lines, at either end it moves the cursor instead
+    const megaWheel = (m: Mega, d: number) => {
+        const t = Math.max(0, Math.min(m.maxTop, m.top + d * 3))
+        if (t === m.top) {
+            const k = Math.max(0, Math.min(m.lines.length - 1, m.cl + d))
+            if (k !== m.cl) megaSet(m, k, Math.min(want, m.lines[k].length), want)
+            return
+        }
+        const k = Math.max(t, Math.min(m.lines.length - 1, t + m.textRows - 1, m.cl))
+        set({ scroll: t, cl: k, cc: Math.min(m.cc, m.lines[k].length) })
+    }
+
     const activate = (x: { act?: Action } | undefined) => {
         const a = x?.act
         if (!a) return
@@ -457,6 +564,7 @@ export function useTerminal(
         if (a === "back") back()
         else if (a === "plain") setMode("plain")
         else if (a === "enter") enter()
+        else if (isMegaAct(a)) megaAct(a)
         else if (a === "quit")
             return // log off arrives with its confirm dialog
         else nav(a)
@@ -472,7 +580,9 @@ export function useTerminal(
     }
 
     // Text selection in screen cells like a real terminal
-    const selKey = `${st.page}:${st.wipe}:${scroll}`
+    const selKey = `${st.page}:${st.wipe}:${scroll}:${mega?.top}`
+    // Selections in mega skip the line numbers
+    const gutter = (r: number) => (mega && r >= 1 ? mega.gw + 1 : 0)
     const lineText = (v: RowView | undefined) => {
         if (!v || v.row.bmp) return ""
         if (v.row.items) return "  " + v.row.items.map(it => it.t).join("  ")
@@ -484,7 +594,7 @@ export function useTerminal(
         if (b.r < a.r || (b.r === a.r && b.c < a.c)) [a, b] = [b, a]
         for (let r = Math.max(0, a.r); r <= Math.min(visible.length - 1, b.r); r++) {
             const txt = lineText(visible[r]).replace(/\s+$/, "")
-            const c0 = r === a.r ? a.c : 0
+            const c0 = Math.max(gutter(r), r === a.r ? a.c : 0)
             const c1 = Math.min(txt.length - 1, r === b.r ? b.c : txt.length - 1)
             spans.push({ r, c0, c1, t: c1 >= c0 ? txt.slice(c0, c1 + 1) : "" })
         }
@@ -496,7 +606,9 @@ export function useTerminal(
         if (!selText) return
         navigator.clipboard?.writeText(selText).catch(() => {})
         const n = selText.length
-        set({ msg: `Copied ${n} character${n === 1 ? "" : "s"}.  `, msgErr: false })
+        const s = n === 1 ? "" : "s"
+        if (mega) set({ note: `[ Copied ${n} character${s} ]`, noteAt: Date.now() })
+        else set({ msg: `Copied ${n} character${s}.  `, msgErr: false })
         setTimeout(focusInput, 0)
     }
 
@@ -513,6 +625,8 @@ export function useTerminal(
 
     const onInput = (e: React.ChangeEvent<HTMLInputElement>) => {
         const v = e.target.value
+        if (st.page === "mhelp") return set({ input: "" })
+        if (mega) return set({ input: "", note: "[ File is read-only ]", noteAt: Date.now() })
         if (!st.input && NUM_KEYS[v]) {
             set({ input: "" })
             return runKey(NUM_KEYS[v])
@@ -541,6 +655,23 @@ export function useTerminal(
         if (k === "Escape" && selText) {
             e.preventDefault()
             return setSelA(null)
+        }
+        if (st.page === "mhelp") {
+            if (k === "Escape" || k === "Enter" || k === "Backspace") {
+                e.preventDefault()
+                return back()
+            }
+            if (k !== "Tab") e.preventDefault()
+            return
+        }
+        if (mega) {
+            const ck = e.ctrlKey ? k.toLowerCase() : ""
+            if (ck === "g") return (e.preventDefault(), nav("mhelp"))
+            if (ck === "b") return (e.preventDefault(), nav("blog"))
+            const a = MEGA_CTRL[ck] ?? MEGA_MAP[k]
+            if (a) return (e.preventDefault(), megaAct(a))
+            if (k === "Enter") e.preventDefault()
+            return
         }
         // Readline keys (start, end, kill before, kill after)
         if (e.ctrlKey && !e.altKey && !e.metaKey && /^[aeuk]$/i.test(k)) {
@@ -577,7 +708,8 @@ export function useTerminal(
         if (Math.abs(wheelAcc.current) < 40) return
         const d = wheelAcc.current > 0 ? 1 : -1
         wheelAcc.current = 0
-        moveSel(d)
+        if (mega) megaWheel(mega, d)
+        else moveSel(d)
     }
 
     // Pointer entering the screen grabs keyboard focus so typing just works
@@ -602,6 +734,16 @@ export function useTerminal(
         const onPrompt = hit?.el?.closest("[data-prompt]")
         if (!coarse || onPrompt) focusInput()
         const target = hit?.el?.closest<HTMLElement>("button, a")
+        if (!target && mega && hit && hit.row >= 1 && hit.row <= mega.textRows) {
+            const li = mega.top + hit.row - 1
+            if (li < mega.lines.length)
+                megaSet(
+                    mega,
+                    li,
+                    Math.max(0, Math.min(mega.lines[li].length, hit.col - mega.gw - 1))
+                )
+            return
+        }
         if (!target) return
         e.preventDefault()
         synth.current = true
@@ -623,12 +765,12 @@ export function useTerminal(
         if (e.detail >= 2) {
             const txt = lineText(visible[cell.r]).replace(/\s+$/, "")
             const word = (ch: string | undefined) => !!ch && /\S/.test(ch)
-            let a = 0
+            let a = gutter(cell.r)
             let b = txt.length - 1
             if (e.detail === 2) {
-                if (!word(txt[cell.c])) return
+                if (cell.c < a || !word(txt[cell.c])) return
                 a = b = cell.c
-                while (a > 0 && word(txt[a - 1])) a--
+                while (a > gutter(cell.r) && word(txt[a - 1])) a--
                 while (b < txt.length - 1 && word(txt[b + 1])) b++
             }
             if (b < a) return
@@ -740,6 +882,17 @@ export function useTerminal(
         lit: reduced || el >= 0,
         booting,
         waiting,
+        // Changes on every cursor move so the blink restarts lit
+        phase: mega ? mega.cl * 7 + mega.cc : 0,
+        mega: mega && {
+            note:
+                st.note && now - st.noteAt < 3500
+                    ? st.note
+                    : now >= wipe && now - wipe < 3200
+                      ? `[ Read ${mega.lines.length} lines ]`
+                      : "",
+            pos: `Ln ${mega.cl + 1}/${mega.lines.length}  Col ${mega.cc + 1} `,
+        },
         prompt,
         input: st.input,
         fkeys,

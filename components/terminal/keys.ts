@@ -1,6 +1,8 @@
 import type { PageId } from "./rows"
 
-export type KeyAction = PageId | "back" | "enter" | "quit" | "plain"
+export type MegaAction = "nexit" | "npgup" | "npgdn" | "nhome" | "nend"
+
+export type KeyAction = PageId | MegaAction | "back" | "enter" | "quit" | "plain"
 
 // Number keys typed on an empty prompt
 export const NUM_KEYS: Record<string, KeyAction> = {
@@ -30,6 +32,24 @@ export const MAIN_KEYS: FKey[][] = [
     [["Enter", "Open", "Opn", "enter"]],
     [["0", "Log off", "Off", "quit"]],
 ]
+
+export const MEGA_KEYS: FKey[][] = [
+    [
+        ["^X", "Exit", "Exit", "nexit"],
+        ["^G", "Help", "Help", "mhelp"],
+        ["^B", "All Posts", "Posts", "blog"],
+    ],
+    [
+        ["^Y", "Prev Page", "PgUp", "npgup"],
+        ["^V", "Next Page", "PgDn", "npgdn"],
+    ],
+    [
+        ["^A", "Line Start", "Home", "nhome"],
+        ["^E", "Line End", "End", "nend"],
+    ],
+]
+
+export const MHELP_KEYS: FKey[][] = [[["Esc", "Return", "Ret", "back"]]]
 
 export type FKeySlot = { gap: string } | { key: string; label: string; action: KeyAction }
 

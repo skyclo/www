@@ -38,13 +38,12 @@ export function home(data: TerminalData, ctx: Ctx): Page {
         S(" ".repeat(24 - n)),
         S(String(pct).padStart(3, " ") + "%]", B),
     ]
-    const running = site.projects.filter(x => x.live).length
     const taskSegs = [
         S("Tasks: ", C),
         S(String(site.projects.length), B),
-        S(" projects, ", C),
-        S(String(running), B),
-        S(" running", C),
+        S(site.projects.length === 1 ? " project, " : " projects, ", C),
+        S(String(posts.length), B),
+        S(posts.length === 1 ? " post" : " posts", C),
     ]
     const upSegs = [S("Uptime: ", C), S(upt, B)]
     if (ctx.cols >= 92) {

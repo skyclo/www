@@ -291,6 +291,7 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                             view={v}
                                             sel={t.sel}
                                             reduced={reduced}
+                                            phase={t.phase}
                                             activate={t.activate}
                                         />
                                     ))}
@@ -338,37 +339,59 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                               ? undefined
                                               : { opacity: 0 }
                                     }>
-                                    <span aria-hidden="true" className="text-cga-lgreen">
-                                        {t.prompt.path}&gt;
-                                    </span>
-                                    <span
-                                        aria-hidden="true"
-                                        className="bg-cga-dgray text-cga-black">
-                                        {t.prompt.left}
-                                    </span>
-                                    <span aria-hidden="true" className="text-cga-white">
-                                        {t.prompt.before}
-                                    </span>
-                                    <Caret ch={t.prompt.at} reduced={reduced} />
-                                    <span aria-hidden="true" className="text-cga-white">
-                                        {t.prompt.after}
-                                    </span>
-                                    <span
-                                        aria-hidden="true"
-                                        className="bg-cga-dgray text-cga-black">
-                                        {t.prompt.right}
-                                    </span>
-                                    <span
-                                        aria-hidden="true"
-                                        className={`absolute top-0 right-0 whitespace-pre ${t.prompt.msgErr ? "text-cga-lred" : "text-cga-lgreen"}`}>
-                                        {t.prompt.msg}
-                                    </span>
+                                    {t.mega ? (
+                                        // mega's status line: message in the middle, cursor position on the right
+                                        <>
+                                            <span
+                                                aria-hidden="true"
+                                                className="absolute inset-x-0 top-0 text-center">
+                                                <span className="bg-cga-gray text-cga-black">
+                                                    {t.mega.note}
+                                                </span>
+                                            </span>
+                                            <span
+                                                aria-hidden="true"
+                                                className="absolute top-0 right-0 text-cga-dgray">
+                                                {t.mega.pos}
+                                            </span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <span aria-hidden="true" className="text-cga-lgreen">
+                                                {t.prompt.path}&gt;
+                                            </span>
+                                            <span
+                                                aria-hidden="true"
+                                                className="bg-cga-dgray text-cga-black">
+                                                {t.prompt.left}
+                                            </span>
+                                            <span aria-hidden="true" className="text-cga-white">
+                                                {t.prompt.before}
+                                            </span>
+                                            <Caret ch={t.prompt.at} reduced={reduced} />
+                                            <span aria-hidden="true" className="text-cga-white">
+                                                {t.prompt.after}
+                                            </span>
+                                            <span
+                                                aria-hidden="true"
+                                                className="bg-cga-dgray text-cga-black">
+                                                {t.prompt.right}
+                                            </span>
+                                            <span
+                                                aria-hidden="true"
+                                                className={`absolute top-0 right-0 whitespace-pre ${t.prompt.msgErr ? "text-cga-lred" : "text-cga-lgreen"}`}>
+                                                {t.prompt.msg}
+                                            </span>
+                                        </>
+                                    )}
                                     <label htmlFor="crt-in" className="sr-only">
-                                        {t.waiting
-                                            ? "Press any key to boot from disk."
-                                            : t.booting
-                                              ? "Starting up. Press any key to skip."
-                                              : "Terminal command line. Type a command and press Enter, or use the arrow keys and Enter to open items. Type help for commands, or plain for the plain view."}
+                                        {t.mega
+                                            ? "Read-only file viewer. Arrow keys move the cursor, Page Up and Page Down move by a screen, Escape exits."
+                                            : t.waiting
+                                              ? "Press any key to boot from disk."
+                                              : t.booting
+                                                ? "Starting up. Press any key to skip."
+                                                : "Terminal command line. Type a command and press Enter, or use the arrow keys and Enter to open items. Type help for commands, or plain for the plain view."}
                                     </label>
                                     <input
                                         ref={inputRef}
