@@ -16,6 +16,7 @@ import { useView } from "@/components/view/ViewShell"
 import type { InternalPost, TerminalData } from "@/lib/types"
 import { pageToPath, pathToPage } from "@/lib/routes"
 import { SEEN_KEY } from "@/lib/view-mode"
+import { parseCommand } from "./commands"
 import { playChime, unlockChime } from "./fx/chime"
 import { gridPoint, hitTest } from "./fx/hit"
 import { makeWordmark, type Wordmark } from "./fx/wordmark"
@@ -29,8 +30,10 @@ import {
     type MegaAction,
 } from "./keys"
 import { BOOT_MS, bootRows, POST_MS, SPLASH_MS, WAIT_MS } from "./pages/boot"
+import { e500, makeCrash, type Crash } from "./pages/errors"
 import { buildPage } from "./pages"
 import { megaRows, megaView, type Mega } from "./pages/mega"
+import { shutdownRows } from "./pages/shutdown"
 import { glitch, type Action, type Ctx, type Item, type Page, type PageId, type Row } from "./rows"
 
 export type Screen = {
@@ -75,6 +78,14 @@ type State = {
     // mega status line message and when it was set
     note: string
     noteAt: number
+    // Log off dialog is up, and which button is picked (0 yes, 1 no)
+    confirm: boolean
+    confirmSel: number
+    // When log off started, and whether the screen has gone dark
+    shutAt: number | null
+    off: boolean
+    // Status code on the crash screen
+    code: number
 }
 
 const MEGA_ACTS: string[] = ["nexit", "npgup", "npgdn", "nhome", "nend"]
@@ -156,6 +167,11 @@ export function useTerminal(
         want: null,
         note: "",
         noteAt: 0,
+        confirm: false,
+        confirmSel: 1,
+        shutAt: null,
+        off: false,
+        code: 500,
     }))
     const set = useCallback((p: Partial<State>) => setSt(s => ({ ...s, ...p })), [])
 
@@ -238,7 +254,11 @@ export function useTerminal(
     const ctx: Ctx = { cols, up: Math.floor((now - t0) / 1000), load: meter.current.load, gv }
 
     const gridRows = Math.max(6, Math.floor(textH / (fpx * 1.15) + 1e-6))
-    const bootStart = powerAt === null ? null : powerAt + POWER_ON_MS
+    // reboot powers the screen on again
+    const [rebootAt, setRebootAt] = useState<number | null>(null)
+    const [boots, setBoots] = useState(0)
+    const power = rebootAt ?? powerAt
+    const bootStart = power === null ? null : power + POWER_ON_MS
     // When it started booting from disk, after POST and any wait for a key
     const [disk, setDisk] = useState<number | null>(null)
     // Whether the page can play sound yet. Comes in true if they clicked their way here
@@ -248,21 +268,35 @@ export function useTerminal(
     }, [])
     const real = bootStart === null ? 0 : now - bootStart
     const bootEl = real < POST_MS ? real : disk === null ? POST_MS : POST_MS + now - disk
-    const booting = st.boot && bootEl < BOOT_MS
-    const waiting = booting && real >= POST_MS && disk === null
-    let page: Page = booting
-        ? {
-              path: "",
-              title: "",
-              rows: bootRows(
-                  bootEl,
-                  data,
-                  Math.max(18, gridRows),
-                  wordmark,
-                  waiting ? real - POST_MS : null
-              ),
-          }
-        : buildPage(st.page, data, ctx)
+    const inBoot = st.boot && bootEl < BOOT_MS
+    const waiting = inBoot && real >= POST_MS && disk === null
+    const shutting = st.shutAt !== null
+    // Anything that takes over the screen and ignores the usual keys
+    const booting = inBoot || shutting
+    let page: Page = shutting
+        ? { path: "", title: "", rows: shutdownRows(now - (st.shutAt ?? now), data) }
+        : inBoot
+          ? {
+                path: "",
+                title: "",
+                rows: bootRows(
+                    bootEl,
+                    data,
+                    Math.max(18, gridRows),
+                    wordmark,
+                    waiting ? real - POST_MS : null
+                ),
+            }
+          : buildPage(st.page, data, ctx)
+
+    // A new crash every time the page is drawn
+    const crashRef = useRef<{ wipe: number | null; crash: Crash } | null>(null)
+    if (!booting && st.page === "e500") {
+        if (crashRef.current?.wipe !== st.wipe)
+            crashRef.current = { wipe: st.wipe, crash: makeCrash(st.code) }
+        page = e500(crashRef.current.crash, now - (st.wipe ?? now), cols)
+    }
+    const bsod = !booting && !!page.bsod
 
     const slug = !booting && st.page.startsWith("post:") ? st.page.slice(5) : null
     const post = data.posts.find((p): p is InternalPost => p.internal && p.slug === slug)
@@ -285,16 +319,16 @@ export function useTerminal(
         else if (real >= POST_MS + WAIT_MS) bootDisk(bootStart + POST_MS + WAIT_MS)
     })
 
-    const bootRef = useRef({ booting, disk })
-    bootRef.current = { booting, disk }
+    const bootRef = useRef({ inBoot, disk })
+    bootRef.current = { inBoot, disk }
     useEffect(() => {
-        if (!booting || bootStart === null || bootEl < SPLASH_MS || bootEl >= 6500) return
+        if (!inBoot || bootStart === null || bootEl < SPLASH_MS || bootEl >= 6500) return
         playChime(bootStart, () => {
             const b = bootRef.current
             const el = b.disk === null ? 0 : POST_MS + Date.now() - b.disk
-            return b.booting && el >= SPLASH_MS && el < 9000
+            return b.inBoot && el >= SPLASH_MS && el < 9000
         })
-    }, [booting, bootStart, bootEl])
+    }, [inBoot, bootStart, bootEl])
 
     const skipBoot = () => {
         set({ boot: false, wipe: Date.now(), sel: 0, scroll: 0 })
@@ -324,7 +358,7 @@ export function useTerminal(
     const selRowOf: number[] = []
     const rowIdx: number[] = []
     const itemIdx: number[][] = []
-    if (!booting)
+    if (!booting && !bsod)
         page.rows.forEach((r, i) => {
             rowIdx[i] = -1
             itemIdx[i] = []
@@ -342,9 +376,9 @@ export function useTerminal(
         })
     const sel = Math.min(st.sel, Math.max(0, selectable.length - 1))
 
-    // Rows above the prompt and the function key bar, which are hidden while booting
-    const visRows = Math.max(4, gridRows - (booting ? 0 : 2) - (coarse ? 1 : 0))
-    const canScroll = !booting && !mega && page.rows.length > visRows
+    // Rows above the prompt and the function key bar, which are hidden while booting and on the crash screen
+    const visRows = Math.max(4, gridRows - (booting || bsod ? 0 : 2) - (coarse ? 1 : 0))
+    const canScroll = !booting && !bsod && !mega && page.rows.length > visRows
     const maxScroll = canScroll ? page.rows.length - visRows : 0
     const scroll = Math.min(Math.max(0, st.scroll), maxScroll)
 
@@ -555,7 +589,7 @@ export function useTerminal(
         if ("plain" in a) setMode("plain")
         else if ("go" in a) nav(a.go)
         else if ("back" in a) back()
-        else if ("status" in a) nav("e500")
+        else if ("status" in a) crash(a.status)
         else if ("deny" in a) set({ msg: "Access denied.  ", msgErr: true })
         else if ("href" in a) set({ msg: "Opening link...  ", msgErr: false })
     }
@@ -565,13 +599,74 @@ export function useTerminal(
         else if (a === "plain") setMode("plain")
         else if (a === "enter") enter()
         else if (isMegaAct(a)) megaAct(a)
-        else if (a === "quit")
-            return // log off arrives with its confirm dialog
+        else if (a === "quit") askLogoff()
         else nav(a)
     }
 
-    const command = (v: string) =>
-        set({ input: "", caret: 0, msg: `Unknown command: ${v}  `, msgErr: true })
+    const crash = (code: number) => {
+        set({ code: code >= 500 && code <= 599 ? code : 500 })
+        nav("e500")
+        // The memory dump counts to 100% over 11.5s
+        animate(12000)
+    }
+    const leaveCrash = () => (st.stack.length ? back() : nav("home"))
+    // The crash screen goes away on its own
+    useEffect(() => {
+        if (st.page === "e500" && !booting && st.wipe !== null && now - st.wipe > 12500)
+            leaveCrash()
+    })
+
+    const askLogoff = () => set({ confirm: true, confirmSel: 1, input: "" })
+    const shutT = useRef<number>(undefined)
+    useEffect(() => () => clearTimeout(shutT.current), [])
+    const answer = (yes: boolean) => {
+        set({ confirm: false })
+        if (!yes || st.shutAt !== null) return
+        set({ shutAt: Date.now(), input: "", msg: "" })
+        animate(2000)
+        clearTimeout(shutT.current)
+        shutT.current = window.setTimeout(() => set({ off: true }), 1700)
+    }
+    // Powers back on and boots to home, the URL goes back to /
+    const reboot = () => {
+        clearTimeout(shutT.current)
+        setRebootAt(Date.now())
+        setBoots(b => b + 1)
+        setDisk(null)
+        setSelA(null)
+        set({
+            boot: true,
+            page: "home",
+            stack: [],
+            sel: 0,
+            scroll: 0,
+            wipe: null,
+            shutAt: null,
+            off: false,
+            confirm: false,
+            input: "",
+            caret: 0,
+            msg: "",
+        })
+        if (location.pathname !== "/" || location.search) router.push("/", { scroll: false })
+        animate(POWER_ON_MS + BOOT_MS + WAIT_MS + 700)
+    }
+
+    const command = (v: string) => {
+        const c = parseCommand(v, data)
+        if (!c) return
+        set({ input: "", caret: 0 })
+        if ("nav" in c) nav(c.nav)
+        else if ("mode" in c) setMode("plain")
+        else if ("back" in c) back()
+        else if ("clear" in c) {
+            set({ wipe: Date.now(), msg: "" })
+            animate(600)
+        } else if ("logoff" in c) askLogoff()
+        else if ("reboot" in c) reboot()
+        else if ("status" in c) crash(c.status)
+        else set({ msg: c.error + "  ", msgErr: true })
+    }
 
     const enter = () => {
         const v = st.input.trim()
@@ -625,7 +720,8 @@ export function useTerminal(
 
     const onInput = (e: React.ChangeEvent<HTMLInputElement>) => {
         const v = e.target.value
-        if (st.page === "mhelp") return set({ input: "" })
+        if (booting || bsod || st.off || st.confirm || st.page === "mhelp")
+            return set({ input: "" })
         if (mega) return set({ input: "", note: "[ File is read-only ]", noteAt: Date.now() })
         if (!st.input && NUM_KEYS[v]) {
             set({ input: "" })
@@ -643,11 +739,20 @@ export function useTerminal(
 
     const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
         seen()
-        if (booting) {
+        const k = e.key
+        if (st.off) {
+            e.preventDefault()
+            return reboot()
+        }
+        if (shutting) return e.preventDefault()
+        if (bsod) {
+            e.preventDefault()
+            return e.ctrlKey && e.altKey && k === "Delete" ? reboot() : leaveCrash()
+        }
+        if (inBoot) {
             e.preventDefault()
             return bootKey()
         }
-        const k = e.key
         if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "c" && selText) {
             e.preventDefault()
             return copySel()
@@ -655,6 +760,16 @@ export function useTerminal(
         if (k === "Escape" && selText) {
             e.preventDefault()
             return setSelA(null)
+        }
+        if (st.confirm) {
+            e.preventDefault()
+            const lk = k.toLowerCase()
+            if (lk === "y") answer(true)
+            else if (lk === "n" || k === "Escape") answer(false)
+            else if (k === "Enter") answer(st.confirmSel === 0)
+            else if (/^(Arrow(Left|Right|Up|Down)|Tab)$/.test(k))
+                set({ confirmSel: st.confirmSel === 0 ? 1 : 0 })
+            return
         }
         if (st.page === "mhelp") {
             if (k === "Escape" || k === "Enter" || k === "Backspace") {
@@ -704,6 +819,7 @@ export function useTerminal(
     }
 
     const onWheel = (e: WheelEvent) => {
+        if (booting || bsod || st.confirm) return
         wheelAcc.current += e.deltaY * (e.deltaMode === 1 ? 30 : 1)
         if (Math.abs(wheelAcc.current) < 40) return
         const d = wheelAcc.current > 0 ? 1 : -1
@@ -725,15 +841,18 @@ export function useTerminal(
             return focusInput()
         }
         seen()
-        if (booting) {
-            if (!coarse) focusInput()
-            return bootKey()
-        }
+        if (!coarse) focusInput()
+        if (st.off) return reboot()
+        if (shutting) return
+        if (bsod) return leaveCrash()
+        if (inBoot) return bootKey()
         if (Date.now() - swiped.current < 400) return
         const hit = doHit(e)
         const onPrompt = hit?.el?.closest("[data-prompt]")
         if (!coarse || onPrompt) focusInput()
         const target = hit?.el?.closest<HTMLElement>("button, a")
+        // Only the dialog's buttons work while it's up
+        if (st.confirm && !target?.closest("[role=dialog]")) return
         if (!target && mega && hit && hit.row >= 1 && hit.row <= mega.textRows) {
             const li = mega.top + hit.row - 1
             if (li < mega.lines.length)
@@ -756,7 +875,7 @@ export function useTerminal(
     }
 
     const onDown = (e: MouseEvent) => {
-        if (e.button !== 0 || coarse || booting) return
+        if (e.button !== 0 || coarse || booting || bsod || st.confirm) return
         const cell = cellAt(e)
         drag.current = null
         dragged.current = false
@@ -858,7 +977,7 @@ export function useTerminal(
         if (!t || !t0) return
         const dx = t.clientX - t0.x
         const dy = t.clientY - t0.y
-        if (booting) return
+        if (booting || bsod || st.confirm) return
         if (dx > 70 && Math.abs(dy) < 50 && Date.now() - t0.t < 600) {
             swiped.current = Date.now()
             return back()
@@ -882,6 +1001,19 @@ export function useTerminal(
         lit: reduced || el >= 0,
         booting,
         waiting,
+        off: st.off,
+        shutting,
+        bsod,
+        // Bumped on every reboot so the power-on animations play again
+        boots,
+        confirm: st.confirm
+            ? {
+                  sel: st.confirmSel,
+                  top: Math.max(1, Math.floor((gridRows - 6) / 2)),
+                  left: Math.max(0, Math.floor((cols - 44) / 2)),
+              }
+            : null,
+        answer,
         // Changes on every cursor move so the blink restarts lit
         phase: mega ? mega.cl * 7 + mega.cc : 0,
         mega: mega && {

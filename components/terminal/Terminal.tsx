@@ -216,6 +216,15 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
     )
     const ch = fpx * 1.15
 
+    const glass =
+        powerAt === null
+            ? "opacity-0"
+            : t.off
+              ? "glass-off"
+              : t.boots % 2
+                ? "glass-on2"
+                : "glass-on"
+
     const fw = layout?.w ?? 1440
     const fh = layout?.h ?? 900
 
@@ -265,13 +274,15 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
 
                     {/* Paused on the first frame so Firefox has the warp drawn before it plays */}
                     <div
-                        className="pon absolute inset-0 will-change-transform"
+                        className={`${powerAt === null ? "pon" : t.off ? "poff" : t.boots % 2 ? "pon2" : "pon"} absolute inset-0 will-change-transform`}
                         style={powerAt === null ? { animationPlayState: "paused" } : undefined}>
                         <div
                             className="absolute inset-0"
                             style={mapUrl ? { filter: "url(#crt-bulge)" } : undefined}>
                             {/* Screen glass */}
-                            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_50%,var(--color-term-screen)_0%,#000_80%)]" />
+                            <div
+                                className={`absolute inset-0 ${t.bsod ? "bg-cga-red" : "bg-[radial-gradient(ellipse_at_50%_50%,var(--color-term-screen)_0%,#000_80%)]"}`}
+                            />
                             {/* Text */}
                             <div
                                 ref={txtRef}
@@ -328,7 +339,7 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                     // Opacity instead of visibility so the input can still take focus.
                                     // While booting it takes no space but still catches key presses
                                     style={
-                                        t.booting
+                                        t.booting || t.bsod
                                             ? {
                                                   position: "absolute",
                                                   height: 0,
@@ -385,13 +396,21 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                         </>
                                     )}
                                     <label htmlFor="crt-in" className="sr-only">
-                                        {t.mega
-                                            ? "Read-only file viewer. Arrow keys move the cursor, Page Up and Page Down move by a screen, Escape exits."
-                                            : t.waiting
-                                              ? "Press any key to boot from disk."
-                                              : t.booting
-                                                ? "Starting up. Press any key to skip."
-                                                : "Terminal command line. Type a command and press Enter, or use the arrow keys and Enter to open items. Type help for commands, or plain for the plain view."}
+                                        {t.off
+                                            ? "Logged off. Press any key to start again."
+                                            : t.shutting
+                                              ? "Logging off."
+                                              : t.confirm
+                                                ? "Log off? Press Y for yes or N for no."
+                                                : t.bsod
+                                                  ? "The terminal crashed. Press any key to go back."
+                                                  : t.mega
+                                                    ? "Read-only file viewer. Arrow keys move the cursor, Page Up and Page Down move by a screen, Escape exits."
+                                                    : t.waiting
+                                                      ? "Press any key to boot from disk."
+                                                      : t.booting
+                                                        ? "Starting up. Press any key to skip."
+                                                        : "Terminal command line. Type a command and press Enter, or use the arrow keys and Enter to open items. Type help for commands, or plain for the plain view."}
                                     </label>
                                     <input
                                         ref={inputRef}
@@ -414,7 +433,7 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                     aria-hidden="true"
                                     className="flex min-h-[1.15em] flex-wrap whitespace-pre"
                                     style={
-                                        t.booting
+                                        t.booting || t.bsod
                                             ? { display: "none" }
                                             : t.lit
                                               ? undefined
@@ -470,6 +489,46 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                         }}
                                     />
                                 ))}
+                                {t.confirm && (
+                                    <div
+                                        role="dialog"
+                                        aria-label="Log off"
+                                        className="absolute z-5 w-[44ch] bg-cga-black text-cga-gray shadow-[0_0_0_1px_var(--color-cga-cyan)]"
+                                        style={{
+                                            left: `${t.confirm.left}ch`,
+                                            top: `${t.confirm.top * 1.15}em`,
+                                        }}>
+                                        <div className="min-h-[1.15em] bg-cga-lgreen whitespace-pre text-cga-black [text-shadow:none]">
+                                            {"  LOG OFF"}
+                                        </div>
+                                        <div className="min-h-[1.15em]" />
+                                        <div className="min-h-[1.15em] whitespace-pre text-cga-white">
+                                            {"  Are you sure you want to log off?"}
+                                        </div>
+                                        <div className="min-h-[1.15em]" />
+                                        <div className="flex min-h-[1.15em] gap-[2ch] whitespace-pre">
+                                            <span>{"  "}</span>
+                                            {(["Yes", "No"] as const).map((l, i) => (
+                                                <button
+                                                    key={l}
+                                                    type="button"
+                                                    tabIndex={-1}
+                                                    className="kb text-cga-black [text-shadow:none]"
+                                                    // Inline since .kb clears the background
+                                                    style={{
+                                                        background:
+                                                            t.confirm?.sel === i
+                                                                ? "var(--color-cga-white)"
+                                                                : "var(--color-cga-cyan)",
+                                                    }}
+                                                    onClick={() => t.answer(i === 0)}>
+                                                    {` ${l} `}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <div className="min-h-[1.15em]" />
+                                    </div>
+                                )}
                                 {t.pointer && <MousePointer p={t.pointer} />}
                             </div>
                         </div>
@@ -477,8 +536,15 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                         {/* Power-on flash, rounded to fake the tube shape since it can't be bent */}
                         <div
                             aria-hidden="true"
-                            className={`pointer-events-none absolute inset-0 rounded-[6cqh/7cqh] bg-[radial-gradient(ellipse_75%_90%_at_50%_50%,#f4fff8_0%,#d8f0e2_45%,#5f7a6c_100%)] ${powerAt === null ? "opacity-0" : "pflash"}`}
+                            className={`pointer-events-none absolute inset-0 rounded-[6cqh/7cqh] bg-[radial-gradient(ellipse_75%_90%_at_50%_50%,#f4fff8_0%,#d8f0e2_45%,#5f7a6c_100%)] ${powerAt === null || t.off ? "opacity-0" : t.boots % 2 ? "pflash2" : "pflash"}`}
                         />
+                        {/* Brightens the picture as it collapses to a line and a dot */}
+                        {t.off && (
+                            <div
+                                aria-hidden="true"
+                                className="poff-flash pointer-events-none absolute inset-0 bg-[#f4fff8]"
+                            />
+                        )}
                         <div
                             aria-hidden="true"
                             className="flk pointer-events-none absolute inset-0 bg-black opacity-0"
@@ -493,7 +559,7 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                     {/* Lit glass fades in with the picture, the vignette and bezel stay on */}
                     <div
                         aria-hidden="true"
-                        className={`pointer-events-none absolute inset-0 ${powerAt === null ? "opacity-0" : "glass-on"}`}>
+                        className={`pointer-events-none absolute inset-0 ${glass}`}>
                         <canvas
                             ref={canvasRef}
                             aria-hidden="true"
@@ -518,7 +584,7 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                     {/* Glare */}
                     <div
                         aria-hidden="true"
-                        className={`pointer-events-none absolute inset-0 ${powerAt === null ? "opacity-0" : "glass-on"}`}>
+                        className={`pointer-events-none absolute inset-0 ${glass}`}>
                         <div
                             aria-hidden="true"
                             className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_50%_36%_at_30%_22%,rgba(255,255,255,0.06),transparent_70%),radial-gradient(ellipse_80%_70%_at_50%_50%,rgba(255,255,255,0.025),transparent_70%)]"

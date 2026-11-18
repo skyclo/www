@@ -95,22 +95,37 @@ a {
         transform: none;
     }
 }
+/* Transform only like pon, poff-flash does the brightness */
 @keyframes poff {
     0% {
         transform: none;
-        filter: none;
     }
     45% {
         transform: scale(1, 0.004);
-        filter: brightness(5);
     }
     80% {
         transform: scale(0.002, 0.004);
-        filter: brightness(8);
     }
     100% {
         transform: scale(0, 0);
-        filter: brightness(8);
+    }
+}
+@keyframes poff-flash {
+    0% {
+        opacity: 0;
+    }
+    45%,
+    100% {
+        opacity: 1;
+    }
+}
+@keyframes glass-off {
+    0% {
+        opacity: 1;
+    }
+    60%,
+    100% {
+        opacity: 0;
     }
 }
 @keyframes pflash {
@@ -123,6 +138,29 @@ a {
     }
     100% {
         opacity: 0;
+    }
+}
+/* Copies of pflash and glass-on so a reboot can restart them */
+@keyframes pflash2 {
+    0%,
+    25% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.4;
+    }
+    100% {
+        opacity: 0;
+    }
+}
+@keyframes glass-on2 {
+    0%,
+    25% {
+        opacity: 0;
+    }
+    60%,
+    100% {
+        opacity: 1;
     }
 }
 @keyframes glass-on {
@@ -207,6 +245,18 @@ a {
 }
 .pflash {
     animation: pflash 1.1s ease-out both;
+}
+.glass-on2 {
+    animation: glass-on2 1.1s ease-out both;
+}
+.pflash2 {
+    animation: pflash2 1.1s ease-out both;
+}
+.glass-off {
+    animation: glass-off 0.55s ease-in both;
+}
+.poff-flash {
+    animation: poff-flash 0.55s ease-in both;
 }
 .pon2 {
     animation: pon2 1.1s ease-out both;
@@ -317,7 +367,11 @@ a {
     .pon2,
     .poff,
     .glass-on,
-    .pflash {
+    .glass-on2,
+    .glass-off,
+    .pflash,
+    .pflash2,
+    .poff-flash {
         animation-duration: 0.01s !important;
     }
     .pv {
