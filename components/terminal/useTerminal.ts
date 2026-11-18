@@ -13,10 +13,14 @@ import {
 } from "react"
 import { useView } from "@/components/view/ViewShell"
 import type { TerminalData } from "@/lib/types"
+import { SEEN_KEY } from "@/lib/view-mode"
+import { playChime, unlockChime } from "./fx/chime"
 import { gridPoint, hitTest } from "./fx/hit"
+import { makeWordmark, type Wordmark } from "./fx/wordmark"
 import { layoutFKeys, MAIN_KEYS, NUM_KEYS, type KeyAction } from "./keys"
+import { BOOT_MS, bootRows, POST_MS, SPLASH_MS, WAIT_MS } from "./pages/boot"
 import { buildPage } from "./pages/placeholder"
-import type { Action, Item, PageId, Row } from "./rows"
+import type { Action, Item, Page, PageId, Row } from "./rows"
 
 export type Screen = {
     cols: number
@@ -48,6 +52,8 @@ type State = {
     msgErr: boolean
     // When the page was drawn, rows reveal from here. Null on the first page since it waits for the power-on
     wipe: number | null
+    // Plays the boot after the power-on, cleared when it gets skipped
+    boot: boolean
 }
 
 type Cell = { r: number; c: number }
@@ -68,6 +74,20 @@ export type RowView = {
 const REVEAL_MS = 14
 // The first page waits for the power-on before it draws
 const POWER_ON_MS = 900
+// Boot plays again if the terminal hasn't been used for this long
+const REBOOT_AFTER_MS = 10 * 60 * 1000
+
+function needBoot(reduced: boolean) {
+    // ?boot always plays it, handy for testing
+    if (new URLSearchParams(location.search).has("boot")) return true
+    if (reduced) return false
+    try {
+        const last = Number(localStorage.getItem(SEEN_KEY) || 0)
+        return !last || Date.now() - last > REBOOT_AFTER_MS
+    } catch {
+        return true
+    }
+}
 
 export function useTerminal(
     data: TerminalData,
@@ -76,6 +96,7 @@ export function useTerminal(
     refs: TermRefs
 ) {
     const { setMode } = useView()
+    const { cols, textH, fpx, coarse, reduced, powerAt } = screen
     const [st, setSt] = useState<State>(() => ({
         page: initialPage,
         stack: [],
@@ -86,6 +107,7 @@ export function useTerminal(
         msg: "",
         msgErr: false,
         wipe: null,
+        boot: needBoot(reduced),
     }))
     const set = useCallback((p: Partial<State>) => setSt(s => ({ ...s, ...p })), [])
 
@@ -114,37 +136,125 @@ export function useTerminal(
     // Last cell the pointer was in so moving inside one cell doesn't do anything
     const lastCell = useRef("")
 
-    const { cols, textH, fpx, coarse, reduced, powerAt } = screen
+    const [bootOnLoad] = useState(st.boot)
     useEffect(() => {
-        if (powerAt !== null) animate(POWER_ON_MS + 700)
-    }, [powerAt, animate])
-    const page = buildPage(st.page, data)
+        if (powerAt !== null) animate(POWER_ON_MS + (bootOnLoad ? BOOT_MS + WAIT_MS : 0) + 700)
+    }, [powerAt, animate, bootOnLoad])
+
+    // Drawn again once Archivo Black has loaded
+    const [wordmark, setWordmark] = useState<Wordmark | null>(null)
+    useEffect(() => {
+        let live = true
+        const draw = () => {
+            if (live) setWordmark(makeWordmark(data.site.handle))
+        }
+        draw()
+        const family = getComputedStyle(document.documentElement)
+            .getPropertyValue("--font-archivo")
+            .trim()
+        document.fonts?.load(`40px ${family}`).then(draw, () => {})
+        return () => {
+            live = false
+        }
+    }, [data.site.handle])
+
+    const gridRows = Math.max(6, Math.floor(textH / (fpx * 1.15) + 1e-6))
+    const bootStart = powerAt === null ? null : powerAt + POWER_ON_MS
+    // When it started booting from disk, after POST and any wait for a key
+    const [disk, setDisk] = useState<number | null>(null)
+    // Whether the page can play sound yet. Comes in true if they clicked their way here
+    const canPlay = useRef(false)
+    useEffect(() => {
+        canPlay.current = !!navigator.userActivation?.hasBeenActive
+    }, [])
+    const real = bootStart === null ? 0 : now - bootStart
+    const bootEl = real < POST_MS ? real : disk === null ? POST_MS : POST_MS + now - disk
+    const booting = st.boot && bootEl < BOOT_MS
+    const waiting = booting && real >= POST_MS && disk === null
+    const page: Page = booting
+        ? {
+              path: "",
+              title: "",
+              rows: bootRows(
+                  bootEl,
+                  data,
+                  Math.max(18, gridRows),
+                  wordmark,
+                  waiting ? real - POST_MS : null
+              ),
+          }
+        : buildPage(st.page, data)
+
+    const bootDisk = (at: number) => {
+        setDisk(at)
+        animate(at - Date.now() + BOOT_MS - POST_MS + 700)
+    }
+    useEffect(() => {
+        if (!waiting || bootStart === null) return
+        if (canPlay.current) bootDisk(bootStart + POST_MS)
+        else if (real >= POST_MS + WAIT_MS) bootDisk(bootStart + POST_MS + WAIT_MS)
+    })
+
+    const bootRef = useRef({ booting, disk })
+    bootRef.current = { booting, disk }
+    useEffect(() => {
+        if (!booting || bootStart === null || bootEl < SPLASH_MS || bootEl >= 6500) return
+        playChime(bootStart, () => {
+            const b = bootRef.current
+            const el = b.disk === null ? 0 : POST_MS + Date.now() - b.disk
+            return b.booting && el >= SPLASH_MS && el < 9000
+        })
+    }, [booting, bootStart, bootEl])
+
+    const skipBoot = () => {
+        set({ boot: false, wipe: Date.now(), sel: 0, scroll: 0, page: initialPage, stack: [] })
+        animate(800)
+    }
+
+    // The first press only unlocks sound so the chime can play, any press after that skips
+    const bootKey = () => {
+        if (canPlay.current) return skipBoot()
+        canPlay.current = true
+        unlockChime()
+        if (waiting) bootDisk(Date.now())
+    }
+
+    // Remembers when the terminal was last used so a quick return skips the boot
+    const lastSeen = useRef(0)
+    const seen = () => {
+        const n = Date.now()
+        if (n - lastSeen.current < 5000) return
+        lastSeen.current = n
+        try {
+            localStorage.setItem(SEEN_KEY, String(n))
+        } catch {}
+    }
 
     const selectable: (Row | Item)[] = []
     const selRowOf: number[] = []
     const rowIdx: number[] = []
     const itemIdx: number[][] = []
-    page.rows.forEach((r, i) => {
-        rowIdx[i] = -1
-        itemIdx[i] = []
-        if (r.items) {
-            r.items.forEach(it => {
-                itemIdx[i].push(selectable.length)
-                selectable.push(it)
+    if (!booting)
+        page.rows.forEach((r, i) => {
+            rowIdx[i] = -1
+            itemIdx[i] = []
+            if (r.items) {
+                r.items.forEach(it => {
+                    itemIdx[i].push(selectable.length)
+                    selectable.push(it)
+                    selRowOf.push(i)
+                })
+            } else if (r.act) {
+                rowIdx[i] = selectable.length
+                selectable.push(r)
                 selRowOf.push(i)
-            })
-        } else if (r.act) {
-            rowIdx[i] = selectable.length
-            selectable.push(r)
-            selRowOf.push(i)
-        }
-    })
+            }
+        })
     const sel = Math.min(st.sel, Math.max(0, selectable.length - 1))
 
-    // The grid (rows above the prompt and the function key bar)
-    const gridRows = Math.max(6, Math.floor(textH / (fpx * 1.15) + 1e-6))
-    const visRows = Math.max(4, gridRows - 2 - (coarse ? 1 : 0))
-    const canScroll = page.rows.length > visRows
+    // Rows above the prompt and the function key bar, which are hidden while booting
+    const visRows = Math.max(4, gridRows - (booting ? 0 : 2) - (coarse ? 1 : 0))
+    const canScroll = !booting && page.rows.length > visRows
     const maxScroll = canScroll ? page.rows.length - visRows : 0
     const scroll = Math.min(Math.max(0, st.scroll), maxScroll)
 
@@ -172,11 +282,19 @@ export function useTerminal(
     const scrollBy = (d: number) => set({ scroll: Math.min(Math.max(0, scroll + d), maxScroll) })
 
     // Rows reveal top to bottom behind a scan beam when a page draws
-    const wipe = st.wipe ?? (powerAt === null ? Infinity : powerAt + POWER_ON_MS)
+    const wipe =
+        st.wipe ??
+        (bootStart === null
+            ? Infinity
+            : !st.boot
+              ? bootStart
+              : disk === null
+                ? Infinity
+                : disk + BOOT_MS - POST_MS)
     const el = now - wipe
-    const shown = reduced ? 999 : el < 0 ? 0 : Math.floor(el / REVEAL_MS)
+    const shown = booting || reduced ? 999 : el < 0 ? 0 : Math.floor(el / REVEAL_MS)
     const beam =
-        !reduced && el >= 0 && el < REVEAL_MS * Math.min(page.rows.length, visRows) + 60
+        !booting && !reduced && el >= 0 && el < REVEAL_MS * Math.min(page.rows.length, visRows) + 60
             ? Math.min(Math.min(page.rows.length, visRows), el / REVEAL_MS)
             : null
 
@@ -357,6 +475,11 @@ export function useTerminal(
     }
 
     const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+        seen()
+        if (booting) {
+            e.preventDefault()
+            return bootKey()
+        }
         const k = e.key
         if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "c" && selText) {
             e.preventDefault()
@@ -416,6 +539,11 @@ export function useTerminal(
             dragged.current = false
             return focusInput()
         }
+        seen()
+        if (booting) {
+            if (!coarse) focusInput()
+            return bootKey()
+        }
         if (Date.now() - swiped.current < 400) return
         const hit = doHit(e)
         const onPrompt = hit?.el?.closest("[data-prompt]")
@@ -433,7 +561,7 @@ export function useTerminal(
     }
 
     const onDown = (e: MouseEvent) => {
-        if (e.button !== 0 || coarse) return
+        if (e.button !== 0 || coarse || booting) return
         const cell = cellAt(e)
         drag.current = null
         dragged.current = false
@@ -464,6 +592,8 @@ export function useTerminal(
     }
 
     const onMove = (e: MouseEvent) => {
+        seen()
+        if (booting) return setPointer(null)
         const d = drag.current
         if (d && e.buttons & 1) {
             const cell = cellAt(e)
@@ -533,6 +663,7 @@ export function useTerminal(
         if (!t || !t0) return
         const dx = t.clientX - t0.x
         const dy = t.clientY - t0.y
+        if (booting) return
         if (dx > 70 && Math.abs(dy) < 50 && Date.now() - t0.t < 600) {
             swiped.current = Date.now()
             return back()
@@ -554,6 +685,8 @@ export function useTerminal(
         beam,
         // False while the first page waits for the power-on, the prompt and keys stay dark
         lit: reduced || el >= 0,
+        booting,
+        waiting,
         prompt,
         input: st.input,
         fkeys,

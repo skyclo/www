@@ -322,8 +322,20 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                 <div
                                     data-prompt
                                     className="relative block h-[1.15em] min-h-[1.15em] overflow-hidden whitespace-pre"
-                                    // Opacity instead of visibility so the input can still take focus
-                                    style={t.lit ? undefined : { opacity: 0 }}>
+                                    // Opacity instead of visibility so the input can still take focus.
+                                    // While booting it takes no space but still catches key presses
+                                    style={
+                                        t.booting
+                                            ? {
+                                                  position: "absolute",
+                                                  height: 0,
+                                                  minHeight: 0,
+                                                  opacity: 0,
+                                              }
+                                            : t.lit
+                                              ? undefined
+                                              : { opacity: 0 }
+                                    }>
                                     <span aria-hidden="true" className="text-cga-lgreen">
                                         {t.prompt.path}&gt;
                                     </span>
@@ -350,9 +362,11 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                         {t.prompt.msg}
                                     </span>
                                     <label htmlFor="crt-in" className="sr-only">
-                                        Terminal command line. Type a command and press Enter, or
-                                        use the arrow keys and Enter to open items. Type help for
-                                        commands, or plain for the plain view.
+                                        {t.waiting
+                                            ? "Press any key to boot from disk."
+                                            : t.booting
+                                              ? "Starting up. Press any key to skip."
+                                              : "Terminal command line. Type a command and press Enter, or use the arrow keys and Enter to open items. Type help for commands, or plain for the plain view."}
                                     </label>
                                     <input
                                         ref={inputRef}
@@ -374,7 +388,13 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                                 <div
                                     aria-hidden="true"
                                     className="flex min-h-[1.15em] flex-wrap whitespace-pre"
-                                    style={t.lit ? undefined : { visibility: "hidden" }}>
+                                    style={
+                                        t.booting
+                                            ? { display: "none" }
+                                            : t.lit
+                                              ? undefined
+                                              : { visibility: "hidden" }
+                                    }>
                                     {t.fkeys.map((k, i) =>
                                         "gap" in k ? (
                                             <span key={i} className="flex-none">
