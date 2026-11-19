@@ -76,13 +76,22 @@ export function getProject(id: string): Project | undefined {
     return site.projects.find(p => p.id === id)
 }
 
-/** Each slug must have a file in content/posts. */
+// Dates compare as text since they're all YYYY-MM-DD. Anything else counts as undated
+const sortDate = (p: PostInfo) => (/^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : "")
+
+/** Newest first, undated last. Each slug must have a file in content/posts. */
 export function getPosts(): PostInfo[] {
     if (cache) return cache
-    cache = site.posts.map(ref => {
+    const posts = site.posts.map((ref): PostInfo => {
         if (!("slug" in ref)) return { ...ref, internal: false }
         if (!(ref.slug in SOURCES)) throw new Error(`No post file for "${ref.slug}"`)
         return readPost(ref.slug)
+    })
+    // Posts from the same day stay in the order site.ts lists them
+    cache = posts.sort((a, b) => {
+        const x = sortDate(a)
+        const y = sortDate(b)
+        return x === y ? 0 : x < y ? 1 : -1
     })
     return cache
 }
