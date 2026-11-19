@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import { Archivo_Black, Atkinson_Hyperlegible, VT323 } from "next/font/google"
 import { ViewShell } from "@/components/view/ViewShell"
-import { serializeForTerminal } from "@/lib/content"
+import { getSite, serializeForTerminal, SITE_URL } from "@/lib/content"
 import { PREPAINT } from "@/lib/view-mode"
 import "./globals.css"
 
@@ -24,8 +24,16 @@ const atkinson = Atkinson_Hyperlegible({
     variable: "--font-atkinson",
 })
 
+const site = getSite()
+
 export const metadata: Metadata = {
-    title: "skyclo",
+    metadataBase: new URL(SITE_URL),
+    title: { template: "%s · skyclo", default: "skyclo" },
+    description: site.tagline,
+    // No title here so each page's own title is used on share cards
+    openGraph: { type: "website", siteName: "skyclo" },
+    twitter: { card: "summary_large_image" },
+    alternates: { types: { "application/rss+xml": "/rss.xml" } },
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
