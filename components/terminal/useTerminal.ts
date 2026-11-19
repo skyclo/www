@@ -502,6 +502,7 @@ export function useTerminal(
         cc: 0,
         want: null,
         note: "",
+        confirm: false,
     })
 
     // Browser Back and Forward move the terminal too
@@ -511,8 +512,11 @@ export function useTerminal(
             setSelA(null)
             setSt(s => {
                 if (s.page === id) return s
-                const top = s.stack[s.stack.length - 1]
-                if (top?.pushed && top.id === id) return show(s, id, s.stack.slice(0, -1))
+                // Pages with no URL (help, errors) share the URL of the page under them, so Back
+                // skips past them to the last page that pushed one
+                let k = s.stack.length - 1
+                while (k >= 0 && !s.stack[k].pushed) k--
+                if (k >= 0 && s.stack[k].id === id) return show(s, id, s.stack.slice(0, k))
                 return show(s, id, [...s.stack, { id: s.page, pushed: true }])
             })
             animate(600)
@@ -683,8 +687,11 @@ export function useTerminal(
 
     const enter = () => {
         const v = st.input.trim()
-        if (v) command(v)
-        else activate(selectable[sel])
+        if (v) return command(v)
+        const it = selectable[sel]
+        activate(it)
+        // A click follows the <a> itself, Enter has to open it
+        if (it?.act && "href" in it.act) location.assign(it.act.href)
     }
 
     // Text selection in screen cells like a real terminal

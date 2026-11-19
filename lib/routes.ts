@@ -3,7 +3,12 @@ import type { PageId } from "@/components/terminal/rows"
 const TOP = ["about", "projects", "blog", "resume", "contact"] as const
 
 export function pathToPage(pathname: string, search: string): PageId {
-    const parts = pathname.split("/").filter(Boolean).map(decodeURIComponent)
+    let parts: string[]
+    try {
+        parts = pathname.split("/").filter(Boolean).map(decodeURIComponent)
+    } catch {
+        return "e404"
+    }
     if (!parts.length) return "home"
     const [a, b] = parts
     if (parts.length === 1 && (TOP as readonly string[]).includes(a)) {

@@ -1,3 +1,4 @@
+import { notFound } from "next/navigation"
 import { getProject, getProjects } from "@/lib/content"
 import { OG_SIZE, terminalCard } from "@/lib/og"
 
@@ -12,7 +13,7 @@ export function generateStaticParams() {
 export default async function Image({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params
     const p = getProject(id)
-    if (!p) return terminalCard({ bar: "PROJECTS", title: "Not found", path: "C:/skyclo/projects" })
+    if (!p) notFound()
     return terminalCard({
         bar: "PROJECT",
         barRight: p.status,

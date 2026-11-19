@@ -1,3 +1,4 @@
+import { notFound } from "next/navigation"
 import { getPost, getPosts, postSummary } from "@/lib/content"
 import { OG_SIZE, terminalCard } from "@/lib/og"
 
@@ -12,7 +13,7 @@ export function generateStaticParams() {
 export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
     const { slug } = await params
     const post = getPost(slug)
-    if (!post) return terminalCard({ bar: "BLOG", title: "Not found", path: "C:/skyclo/blog" })
+    if (!post) notFound()
     return terminalCard({
         bar: "BLOG",
         title: post.title,

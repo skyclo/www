@@ -44,7 +44,7 @@ export function parseCommand(raw: string, data: TerminalData): Command | null {
         parts[0] === "projects" ||
         (parts[0] === "cd" && parts[1] === "projects")
     ) {
-        const name = parts[0] === "cd" ? parts[2] : parts[1]
+        const name = parts.slice(parts[0] === "cd" ? 2 : 1).join(" ")
         if (!name) return { nav: "projects" }
         const p = data.site.projects.find(
             x => x.id.toLowerCase() === name || x.name.toLowerCase() === name

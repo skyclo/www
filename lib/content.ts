@@ -1,14 +1,21 @@
 import "server-only"
 
-import { readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import { site } from "@/content/site"
 import { inline, lineKinds, parseFrontMatter, parseMd } from "./markdown"
 import type { Block, InternalPost, PostInfo, Project, Site, TerminalData } from "./types"
 
 export const SITE_URL = "https://skyclo.dev"
 
-const POSTS_DIR = join(process.cwd(), "content", "posts")
+// Every post's source by slug, bundled at build time
+const SOURCES: Record<string, string> = Object.fromEntries(
+    Object.entries(
+        import.meta.glob<{ default: string }>("*.md", {
+            base: "../content/posts",
+            query: "?raw",
+            eager: true,
+        })
+    ).map(([path, mod]) => [path.replace(/^\.\/|\.md$/g, ""), mod.default])
+)
 
 const WORDS_PER_MIN = 200
 const segmenter = new Intl.Segmenter("en", { granularity: "word" })
@@ -34,7 +41,7 @@ function countWords(blocks: Block[]): number {
 }
 
 function readPost(slug: string): InternalPost {
-    const src = readFileSync(join(POSTS_DIR, `${slug}.md`), "utf8")
+    const src = SOURCES[slug]
     const { meta, body, lines } = parseFrontMatter(src)
     const title = meta.title || slug
     const blocks = parseMd(body)
@@ -72,10 +79,9 @@ export function getProject(id: string): Project | undefined {
 /** Each slug must have a file in content/posts. */
 export function getPosts(): PostInfo[] {
     if (cache) return cache
-    const files = new Set(readdirSync(POSTS_DIR).filter(f => f.endsWith(".md")))
     cache = site.posts.map(ref => {
         if (!("slug" in ref)) return { ...ref, internal: false }
-        if (!files.has(`${ref.slug}.md`)) throw new Error(`No post file for "${ref.slug}"`)
+        if (!(ref.slug in SOURCES)) throw new Error(`No post file for "${ref.slug}"`)
         return readPost(ref.slug)
     })
     return cache

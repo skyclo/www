@@ -11,6 +11,8 @@ const nextConfig: NextConfig = {
                 loaders: ["@tailwindcss/turbopack"],
                 as: "*.css",
             },
+            // Posts are bundled as text since the Worker has no file system to read them from
+            "*.md": { condition: { query: "?raw" }, type: "text" },
         },
     },
 }
