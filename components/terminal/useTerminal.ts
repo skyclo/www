@@ -34,7 +34,16 @@ import { e500, makeCrash, type Crash } from "./pages/errors"
 import { buildPage } from "./pages"
 import { megaRows, megaView, type Mega } from "./pages/mega"
 import { shutdownRows } from "./pages/shutdown"
-import { glitch, type Action, type Ctx, type Item, type Page, type PageId, type Row } from "./rows"
+import {
+    glitch,
+    rowText,
+    type Action,
+    type Ctx,
+    type Item,
+    type Page,
+    type PageId,
+    type Row,
+} from "./rows"
 
 export type Screen = {
     cols: number
@@ -630,12 +639,16 @@ export function useTerminal(
     // Powers back on and boots to home, the URL goes back to /
     const reboot = () => {
         clearTimeout(shutT.current)
+        // Always from a key, click or command, so sound is allowed and the next press skips
+        canPlay.current = true
+        unlockChime()
         setRebootAt(Date.now())
         setBoots(b => b + 1)
         setDisk(null)
         setSelA(null)
         set({
-            boot: true,
+            // Reduced motion powers straight back on to home
+            boot: !reduced || new URLSearchParams(location.search).has("boot"),
             page: "home",
             stack: [],
             sel: 0,
@@ -988,9 +1001,59 @@ export function useTerminal(
         }
     }
 
+    // What the live region reads out: the page when it changes, then each selection or mega line
+    const ann = useRef({ key: "", sel: -1, cl: -1, last: "" })
+    const a = ann.current
+    let announce = a.last
+    if (st.off) announce = "Logged off. Press any key to start again."
+    else if (shutting) announce = "Logging off."
+    else if (waiting) announce = "Press any key to boot from disk."
+    else if (inBoot) announce = "Starting up. Press any key to skip."
+    else if (st.confirm) announce = "Log off? Press Y for yes or N for no."
+    else if (bsod)
+        announce = `${page.title}. Your terminal crashed and needs to restart. Press any key to go back.`
+    else {
+        const key = `${st.page}:${st.wipe}`
+        if (mega) {
+            if (a.key !== key) {
+                a.key = key
+                a.cl = mega.cl
+                announce = `${page.title}. ${mega.lines.length} lines, read-only. Arrow keys move the cursor, Escape exits. Line 1: ${mega.lines[0]}`
+            } else if (a.cl !== mega.cl) {
+                a.cl = mega.cl
+                announce = `Line ${mega.cl + 1}: ${mega.lines[mega.cl] || "blank"}`
+            }
+            if (st.note && now - st.noteAt < 3500) announce = st.note.replace(/[[\]]/g, "").trim()
+        } else {
+            const labelOf = (x: Row | Item | undefined) =>
+                !x ? "" : "t" in x ? x.t.replace(/->|<-/g, "").trim() : x.label || rowText(x)
+            if (a.key !== key) {
+                a.key = key
+                a.sel = sel
+                const body = page.rows
+                    .filter(r => !r.bg && !r.bmp && !r.items && !r.act)
+                    // The load meter reads as its percentage, not a row of bars
+                    .map(r => rowText(r).replace(/\[\|*\s*(\d+%)\]/, "$1"))
+                    .filter(Boolean)
+                    .join(". ")
+                announce =
+                    `${page.title}. ${body.slice(0, 600)}` +
+                    (selectable.length
+                        ? `. ${selectable.length} items. Selected: ${labelOf(selectable[sel])}. Use the arrow keys and Enter.`
+                        : "")
+            } else if (a.sel !== sel && selectable.length) {
+                a.sel = sel
+                announce = `${labelOf(selectable[sel])}, ${sel + 1} of ${selectable.length}`
+            }
+        }
+        if (st.msg) announce = st.msg.trim()
+    }
+    a.last = announce
+
     return {
         page,
         rows: visible,
+        announce,
         sel,
         canScroll,
         scrollbar: canScroll

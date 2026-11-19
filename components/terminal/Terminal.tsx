@@ -242,6 +242,9 @@ function Screen({ data, fontReady }: { data: TerminalData; fontReady: boolean })
                         transform: `scale(${1 / ss})`,
                         willChange: ss > 1 ? "transform" : "auto",
                     }}>
+                    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+                        {t.announce}
+                    </div>
                     <svg aria-hidden="true" width="0" height="0" className="absolute">
                         <filter
                             id="crt-bulge"
